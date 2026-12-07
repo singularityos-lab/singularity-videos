@@ -1195,6 +1195,18 @@ namespace Singularity.Apps.Videos {
                         warning ("together: %s", e.message);
                     }
                 });
+            }, () => {
+                t.session.create_link.begin (_together_view_only, (obj, res) => {
+                    try {
+                        Singularity.Collab.Client.show_link (_share_btn, t.session.create_link.end (res));
+                        if (_together == null) {
+                            _together_pending = null;
+                            attach_together (t);
+                        }
+                    } catch (GLib.Error e) {
+                        warning ("together: %s", e.message);
+                    }
+                });
             });
         }
 
