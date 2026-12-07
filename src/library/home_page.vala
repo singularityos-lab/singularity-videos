@@ -3,7 +3,7 @@ using Singularity.Widgets;
 
 namespace Singularity.Apps.Videos {
 
-    public class VideoHomePage : Gtk.Box {
+    public class VideoHomePage : Sit.Box {
         private const int TILE_W = 224;
         private const int TILE_H = 126;
 
@@ -21,17 +21,17 @@ namespace Singularity.Apps.Videos {
         public bool has_content { get; private set; default = false; }
 
         public VideoHomePage () {
-            Object (orientation: Gtk.Orientation.VERTICAL, spacing: 0);
+            Object (orientation: Sit.Orientation.VERTICAL, spacing: 0);
             add_css_class ("videos-home");
-            var scroll = new Gtk.ScrolledWindow ();
-            scroll.hscrollbar_policy = Gtk.PolicyType.NEVER;
+            var scroll = new Sit.ScrolledWindow ();
+            scroll.hscrollbar_policy = Sit.PolicyType.NEVER;
             scroll.vexpand = true;
-            var column = new Gtk.Box (Gtk.Orientation.VERTICAL, 28);
+            var column = new Sit.Box (Sit.Orientation.VERTICAL, 28);
             column.margin_top = 16;
             column.margin_bottom = 24;
             column.margin_start = 24;
             column.margin_end = 24;
-            var heading = new Gtk.Label (_("Home"));
+            var heading = new Sit.Label (_("Home"));
             heading.xalign = 0;
             heading.add_css_class ("title-2");
             column.append (heading);

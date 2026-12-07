@@ -1,6 +1,6 @@
 namespace Singularity.Apps.Videos {
 
-    public class TrimCanvas : Gtk.Widget {
+    public class TrimCanvas : Sit.Widget {
 
         private const double HANDLE = 16;
         private const double EDGE = 10;
@@ -47,7 +47,7 @@ namespace Singularity.Apps.Videos {
         construct {
             hexpand = true;
             vexpand = true;
-            overflow = Gtk.Overflow.HIDDEN;
+            overflow = Sit.Overflow.HIDDEN;
             var style = Singularity.Style.StyleManager.get_default ();
             _accent.parse (style.accent_hex);
             style.notify["accent-hex"].connect (() => {
@@ -63,11 +63,11 @@ namespace Singularity.Apps.Videos {
                 _update_cursor (-1, -1);
             });
 
-            var drag = new Gtk.GestureDrag ();
+            var drag = new Sit.GestureDrag ();
             drag.drag_begin.connect ((x, y) => {
                 _grab = crop_mode ? _hit (x, y) : Grab.NONE;
                 _grab_start = _crop;
-                if (_grab == Grab.NONE) drag.set_state (Gtk.EventSequenceState.DENIED);
+                if (_grab == Grab.NONE) drag.set_state (Sit.EventSequenceState.DENIED);
             });
             drag.drag_update.connect ((dx, dy) => _drag_to (dx, dy, false));
             drag.drag_end.connect ((dx, dy) => {
@@ -76,7 +76,7 @@ namespace Singularity.Apps.Videos {
             });
             add_controller (drag);
 
-            var motion = new Gtk.EventControllerMotion ();
+            var motion = new Sit.EventControllerMotion ();
             motion.motion.connect ((x, y) => _update_cursor (x, y));
             add_controller (motion);
         }
@@ -123,7 +123,7 @@ namespace Singularity.Apps.Videos {
                 (float) (f.size.height * box.height_fraction ()));
         }
 
-        public override void snapshot (Gtk.Snapshot snap) {
+        public override void snapshot (Sit.Snapshot snap) {
             var f = _frame_rect ();
             if (_paintable != null) {
                 snap.save ();
@@ -177,7 +177,7 @@ namespace Singularity.Apps.Videos {
             _fill (snap, x1 - T / 2, y1 - L + T / 2, T, L, knob);
         }
 
-        private static void _fill (Gtk.Snapshot snap, float x, float y, float w, float h, Gdk.RGBA color) {
+        private static void _fill (Sit.Snapshot snap, float x, float y, float w, float h, Gdk.RGBA color) {
             if (w <= 0 || h <= 0 || color.alpha <= 0) return;
             snap.append_color (color, Graphene.Rect ().init (x, y, w, h));
         }

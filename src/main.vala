@@ -43,11 +43,11 @@ namespace Singularity.Apps.Videos {
             unowned string[] ua = gst_args;
             Gst.init (ref ua);
 
-            var css = new Gtk.CssProvider ();
+            var css = new Sit.CssProvider ();
             css.load_from_resource ("/dev/sinty/videos/style.css");
-            Gtk.IconTheme.get_for_display (Gdk.Display.get_default ()).add_resource_path ("/dev/sinty/videos/icons");
-            Gtk.StyleContext.add_provider_for_display (Gdk.Display.get_default (), css,
-                Gtk.STYLE_PROVIDER_PRIORITY_USER + 1);
+            Sit.IconTheme.get_for_display (Gdk.Display.get_default ()).add_resource_path ("/dev/sinty/videos/icons");
+            Sit.StyleContext.add_provider_for_display (Gdk.Display.get_default (), css,
+                Sit.STYLE_PROVIDER_PRIORITY_USER + 1);
 
             var file_menu = new GLib.Menu ();
             var file_open = new GLib.Menu ();
@@ -220,11 +220,11 @@ namespace Singularity.Apps.Videos {
         public async void restore_model (GLib.Variant model) throws GLib.Error {
         }
 
-        public string window_kind (Gtk.Window window) {
+        public string window_kind (Sit.Window window) {
             return (window is PlayerWindow) ? "player" : "";
         }
 
-        public GLib.Variant save_window (Gtk.Window window) {
+        public GLib.Variant save_window (Sit.Window window) {
             return ((PlayerWindow) window).save_migration ();
         }
 
@@ -232,7 +232,7 @@ namespace Singularity.Apps.Videos {
             return _player_window != null ? _player_window.migration_files () : new string[0];
         }
 
-        public async Gtk.Window? rebuild_window (string kind, GLib.Variant data) throws GLib.Error {
+        public async Sit.Window? rebuild_window (string kind, GLib.Variant data) throws GLib.Error {
             if (kind != "player") return null;
             if (_player_window != null) {
                 _player_window.shutdown ();

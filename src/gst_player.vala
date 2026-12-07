@@ -17,7 +17,7 @@ namespace Singularity.Apps.Videos {
         /** Fired on GStreamer pipeline error. */
         public signal void error_occurred (string message);
 
-        /** The paintable to display in a Gtk.Picture (null if sink unavailable). */
+        /** The paintable to display in a Sit.Picture (null if sink unavailable). */
         public Gdk.Paintable? paintable { get; private set; }
 
         /** False when playbin could not be created. */

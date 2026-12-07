@@ -6,7 +6,7 @@ namespace Singularity.Apps.Videos {
      * Draws the played range in the accent colour over the buffered range,
      * and previews the time under the pointer in a small bubble above it.
      */
-    public class SeekBar : Gtk.Widget {
+    public class SeekBar : Sit.Widget {
 
         private const int TRACK = 4;
         private const int TRACK_HOVER = 6;
@@ -38,26 +38,26 @@ namespace Singularity.Apps.Videos {
 
         static construct {
             set_css_name ("videos-seek-bar");
-            set_accessible_role (Gtk.AccessibleRole.SLIDER);
+            set_accessible_role (Sit.AccessibleRole.SLIDER);
         }
 
         construct {
             hexpand = true;
-            valign = Gtk.Align.CENTER;
+            valign = Sit.Align.CENTER;
             height_request = 20;
             focusable = false;
             cursor = new Gdk.Cursor.from_name ("pointer", null);
-            update_property (Gtk.AccessibleProperty.LABEL, _("Position"),
-                             Gtk.AccessibleProperty.VALUE_MIN, 0.0,
-                             Gtk.AccessibleProperty.VALUE_MAX, 100.0, -1);
+            update_property (Sit.AccessibleProperty.LABEL, _("Position"),
+                             Sit.AccessibleProperty.VALUE_MIN, 0.0,
+                             Sit.AccessibleProperty.VALUE_MAX, 100.0, -1);
 
-            var motion = new Gtk.EventControllerMotion ();
+            var motion = new Sit.EventControllerMotion ();
             motion.enter.connect ((x, y) => { _hover = true; _hover_x = x; queue_draw (); });
             motion.motion.connect ((x, y) => { _hover_x = x; queue_draw (); });
             motion.leave.connect (() => { _hover = false; queue_draw (); });
             add_controller (motion);
 
-            var drag = new Gtk.GestureDrag ();
+            var drag = new Sit.GestureDrag ();
             drag.drag_begin.connect ((x, y) => {
                 dragging = true;
                 _hover_x = x;
@@ -87,7 +87,7 @@ namespace Singularity.Apps.Videos {
                 queue_draw ();
             });
             notify["fraction"].connect (() => {
-                update_property (Gtk.AccessibleProperty.VALUE_NOW, fraction * 100.0, -1);
+                update_property (Sit.AccessibleProperty.VALUE_NOW, fraction * 100.0, -1);
                 queue_draw ();
             });
             notify["buffered"].connect (queue_draw);
@@ -113,7 +113,7 @@ namespace Singularity.Apps.Videos {
             return ((x - _inset ()) / span).clamp (0.0, 1.0);
         }
 
-        public override void snapshot (Gtk.Snapshot snap) {
+        public override void snapshot (Sit.Snapshot snap) {
             int w = get_width ();
             int h = get_height ();
             double inset = _inset ();
@@ -151,7 +151,7 @@ namespace Singularity.Apps.Videos {
             if (active && duration > 0) _preview (snap, w, h, white);
         }
 
-        private void _preview (Gtk.Snapshot snap, int w, int h, Gdk.RGBA white) {
+        private void _preview (Sit.Snapshot snap, int w, int h, Gdk.RGBA white) {
             double f = dragging ? fraction : _fraction_at (_hover_x);
             var layout = create_pango_layout (format_time ((int64) (f * duration)));
             var attrs = new Pango.AttrList ();
@@ -189,7 +189,7 @@ namespace Singularity.Apps.Videos {
             return out_c;
         }
 
-        private static void _bar (Gtk.Snapshot snap, float x, float y, float width, float height,
+        private static void _bar (Sit.Snapshot snap, float x, float y, float width, float height,
                                   float radius, Gdk.RGBA color) {
             if (width <= 0) return;
             var rect = Graphene.Rect ().init (x, y, width, height);

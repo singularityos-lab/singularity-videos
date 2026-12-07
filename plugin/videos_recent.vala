@@ -15,7 +15,7 @@ public class VideosRecentMenu : GLib.Object, Singularity.DockContextMenuProvider
         var history = new VideoHistory ();
         var recent = history.recent (LIMIT);
         if (recent.length == 0) return false;
-        var header = new Gtk.Label (_("Recent Videos"));
+        var header = new Sit.Label (_("Recent Videos"));
         header.add_css_class ("caption");
         header.add_css_class ("dim-label");
         header.xalign = 0;
@@ -58,7 +58,7 @@ public class VideosRecentPlugin : GLib.Object, Singularity.Plugin {
         context = null;
     }
 
-    public Gtk.Widget? get_settings_widget () {
+    public Sit.Widget? get_settings_widget () {
         return null;
     }
 }

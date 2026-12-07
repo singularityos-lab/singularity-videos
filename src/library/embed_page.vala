@@ -2,11 +2,11 @@ using Singularity.MediaSources;
 
 namespace Singularity.Apps.Videos {
 
-    public class EmbedPage : Gtk.Box {
-        private Gtk.Stack _stack;
-        private Gtk.Box _slot;
+    public class EmbedPage : Sit.Box {
+        private Sit.Stack _stack;
+        private Sit.Box _slot;
         private Singularity.Widgets.StatusPage _status;
-        private Gtk.Button _status_action;
+        private Sit.Button _status_action;
         private EmbeddedPlayer? _player = null;
         private ulong _state_handler = 0;
         private ulong _ended_handler = 0;
@@ -19,14 +19,14 @@ namespace Singularity.Apps.Videos {
         public signal void open_uri (string uri);
 
         construct {
-            orientation = Gtk.Orientation.VERTICAL;
+            orientation = Sit.Orientation.VERTICAL;
             hexpand = true;
             vexpand = true;
             add_css_class ("videos-embed");
-            _stack = new Gtk.Stack ();
-            _stack.transition_type = Gtk.StackTransitionType.CROSSFADE;
+            _stack = new Sit.Stack ();
+            _stack.transition_type = Sit.StackTransitionType.CROSSFADE;
             _stack.vexpand = true;
-            _slot = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
+            _slot = new Sit.Box (Sit.Orientation.VERTICAL, 0);
             _slot.hexpand = true;
             _slot.vexpand = true;
             _slot.add_css_class ("videos-embed-slot");
@@ -35,10 +35,10 @@ namespace Singularity.Apps.Videos {
             _status = new Singularity.Widgets.StatusPage ();
             _status.icon_name = "video-x-generic";
             _status.vexpand = true;
-            _status_action = new Gtk.Button.with_label (_("Open in Browser"));
+            _status_action = new Sit.Button.with_label (_("Open in Browser"));
             _status_action.add_css_class ("pill");
             _status_action.add_css_class ("suggested-action");
-            _status_action.halign = Gtk.Align.CENTER;
+            _status_action.halign = Sit.Align.CENTER;
             _status_action.clicked.connect (() => {
                 if (external_uri != "") open_uri (external_uri);
             });

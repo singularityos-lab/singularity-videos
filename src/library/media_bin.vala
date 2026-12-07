@@ -6,8 +6,8 @@ namespace Singularity.Apps.Videos {
         public const string RECENT = "recent";
         public const string HOME = "home";
 
-        private Gtk.Box _library = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
-        private Gtk.Box _sources = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
+        private Sit.Box _library = new Sit.Box (Sit.Orientation.VERTICAL, 0);
+        private Sit.Box _sources = new Sit.Box (Sit.Orientation.VERTICAL, 0);
         private Singularity.Widgets.SidebarSectionLabel _sources_label;
         private Gee.HashMap<string, Singularity.Widgets.SidebarRow> _rows = new Gee.HashMap<string, Singularity.Widgets.SidebarRow> ();
         private Singularity.Widgets.SearchBubble _search;
@@ -46,7 +46,7 @@ namespace Singularity.Apps.Videos {
             _update_sections ();
         }
 
-        private Singularity.Widgets.SidebarRow _add_row (Gtk.Box parent, string id, string icon, string title) {
+        private Singularity.Widgets.SidebarRow _add_row (Sit.Box parent, string id, string icon, string title) {
             var row = new Singularity.Widgets.SidebarRow (icon, title);
             row.clicked.connect (() => {
                 set_active (id);
@@ -66,7 +66,7 @@ namespace Singularity.Apps.Videos {
 
         public void focus_search () {
             if (!_search.get_child_visible ()) {
-                var proxy = _search.get_next_sibling () as Gtk.Button;
+                var proxy = _search.get_next_sibling () as Sit.Button;
                 if (proxy != null) {
                     proxy.grab_focus ();
                     proxy.clicked ();

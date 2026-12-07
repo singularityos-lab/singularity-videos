@@ -20,17 +20,17 @@ namespace Singularity.Apps.Videos {
         }
     }
 
-    public class VideoBrowsePage : Gtk.Box {
+    public class VideoBrowsePage : Sit.Box {
 
         private Gee.ArrayList<BrowseLevel> _levels = new Gee.ArrayList<BrowseLevel> ();
-        private Gtk.Button _back;
-        private Gtk.Label _title;
-        private Gtk.Label _count;
-        private Gtk.Stack _stack;
-        private Gtk.ScrolledWindow _scroll;
-        private Gtk.FlowBox _grid;
+        private Sit.Button _back;
+        private Sit.Label _title;
+        private Sit.Label _count;
+        private Sit.Stack _stack;
+        private Sit.ScrolledWindow _scroll;
+        private Sit.FlowBox _grid;
         private Singularity.Widgets.StatusPage _status;
-        private Gtk.Button _status_action;
+        private Sit.Button _status_action;
         private string _status_uri = "";
         private GLib.Cancellable? _cancel = null;
         private uint _generation = 0;
@@ -44,32 +44,32 @@ namespace Singularity.Apps.Videos {
         public Gee.List<MediaItem>? recent_items = null;
 
         construct {
-            orientation = Gtk.Orientation.VERTICAL;
+            orientation = Sit.Orientation.VERTICAL;
             spacing = 0;
             hexpand = true;
             vexpand = true;
             add_css_class ("videos-browse");
 
-            var header = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
+            var header = new Sit.Box (Sit.Orientation.HORIZONTAL, 8);
             header.add_css_class ("videos-browse-header");
             header.margin_start = 24;
             header.margin_end = 24;
             header.margin_bottom = 8;
             Singularity.Widgets.apply_view_edge (header);
-            _back = new Gtk.Button.from_icon_name ("go-previous-symbolic");
+            _back = new Sit.Button.from_icon_name ("go-previous-symbolic");
             _back.add_css_class ("flat");
             _back.tooltip_text = _("Back (Alt+Left)");
-            _back.valign = Gtk.Align.CENTER;
+            _back.valign = Sit.Align.CENTER;
             _back.clicked.connect (() => go_back ());
             header.append (_back);
-            var titles = new Gtk.Box (Gtk.Orientation.VERTICAL, 2);
+            var titles = new Sit.Box (Sit.Orientation.VERTICAL, 2);
             titles.hexpand = true;
-            titles.valign = Gtk.Align.CENTER;
-            _title = new Gtk.Label ("");
+            titles.valign = Sit.Align.CENTER;
+            _title = new Sit.Label ("");
             _title.add_css_class ("title-2");
             _title.xalign = 0;
             _title.ellipsize = Pango.EllipsizeMode.END;
-            _count = new Gtk.Label ("");
+            _count = new Sit.Label ("");
             _count.add_css_class ("dim-label");
             _count.xalign = 0;
             titles.append (_title);
@@ -77,57 +77,57 @@ namespace Singularity.Apps.Videos {
             header.append (titles);
             append (header);
 
-            _stack = new Gtk.Stack ();
+            _stack = new Sit.Stack ();
             _stack.vexpand = true;
-            _stack.transition_type = Gtk.StackTransitionType.CROSSFADE;
+            _stack.transition_type = Sit.StackTransitionType.CROSSFADE;
             _stack.transition_duration = 150;
 
-            _grid = new Gtk.FlowBox ();
-            _grid.selection_mode = Gtk.SelectionMode.NONE;
+            _grid = new Sit.FlowBox ();
+            _grid.selection_mode = Sit.SelectionMode.NONE;
             _grid.homogeneous = true;
-            _grid.halign = Gtk.Align.START;
+            _grid.halign = Sit.Align.START;
             _grid.min_children_per_line = 1;
             _grid.max_children_per_line = 8;
             _grid.column_spacing = 16;
             _grid.row_spacing = 20;
-            _grid.valign = Gtk.Align.START;
+            _grid.valign = Sit.Align.START;
             _grid.activate_on_single_click = true;
             _grid.add_css_class ("videos-grid");
             _grid.child_activated.connect ((child) => _activate (child.get_data<MediaItem> ("item")));
-            var content = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
+            var content = new Sit.Box (Sit.Orientation.VERTICAL, 0);
             content.margin_start = 24;
             content.margin_end = 24;
             content.margin_top = 8;
             content.margin_bottom = 24;
             content.append (_grid);
-            _scroll = new Gtk.ScrolledWindow ();
-            _scroll.hscrollbar_policy = Gtk.PolicyType.NEVER;
+            _scroll = new Sit.ScrolledWindow ();
+            _scroll.hscrollbar_policy = Sit.PolicyType.NEVER;
             _scroll.vexpand = true;
             _scroll.child = content;
             _scroll.edge_reached.connect ((pos) => {
-                if (pos == Gtk.PositionType.BOTTOM) _load_more.begin ();
+                if (pos == Sit.PositionType.BOTTOM) _load_more.begin ();
             });
             _stack.add_named (_scroll, "items");
 
-            var spinner = new Gtk.Spinner ();
+            var spinner = new Sit.Spinner ();
             spinner.spinning = true;
             spinner.set_size_request (32, 32);
-            spinner.halign = Gtk.Align.CENTER;
-            spinner.valign = Gtk.Align.CENTER;
+            spinner.halign = Sit.Align.CENTER;
+            spinner.valign = Sit.Align.CENTER;
             _stack.add_named (spinner, "loading");
 
             _status = new Singularity.Widgets.StatusPage ();
             _status.vexpand = true;
-            _status_action = new Gtk.Button.with_label ("");
+            _status_action = new Sit.Button.with_label ("");
             _status_action.add_css_class ("pill");
-            _status_action.halign = Gtk.Align.CENTER;
+            _status_action.halign = Sit.Align.CENTER;
             _status_action.clicked.connect (() => {
                 if (_status_uri == "retry") reload ();
                 else if (_status_uri != "") open_uri (_status_uri);
             });
             _status.child = _status_action;
             _stack.add_named (_status, "status");
-            _stack.add_named (new Gtk.Box (Gtk.Orientation.VERTICAL, 0), "section");
+            _stack.add_named (new Sit.Box (Sit.Orientation.VERTICAL, 0), "section");
             append (_stack);
             _update_header ();
         }
@@ -347,7 +347,7 @@ namespace Singularity.Apps.Videos {
         }
 
         private void _render () {
-            Gtk.Widget? c;
+            Sit.Widget? c;
             while ((c = _grid.get_first_child ()) != null) _grid.remove (c);
             _append (current.items);
             _stack.visible_child_name = "items";
@@ -367,26 +367,26 @@ namespace Singularity.Apps.Videos {
             }
         }
 
-        private Gtk.Widget _tile (MediaItem it) {
-            var child = new Gtk.FlowBoxChild ();
+        private Sit.Widget _tile (MediaItem it) {
+            var child = new Sit.FlowBoxChild ();
             child.set_data<MediaItem> ("item", it);
             child.add_css_class ("videos-tile");
-            var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 4);
+            var box = new Sit.Box (Sit.Orientation.VERTICAL, 4);
             box.width_request = PosterFrame.WIDTH;
-            box.halign = Gtk.Align.CENTER;
-            box.valign = Gtk.Align.START;
+            box.halign = Sit.Align.CENTER;
+            box.valign = Sit.Align.START;
             box.margin_top = 6;
             box.margin_bottom = 6;
             box.margin_start = 6;
             box.margin_end = 6;
 
-            var frame = new Gtk.Overlay ();
-            frame.halign = Gtk.Align.START;
+            var frame = new Sit.Overlay ();
+            frame.halign = Sit.Align.START;
             var poster = new PosterFrame ();
-            var icon = new Gtk.Image.from_icon_name (_icon_for (it));
+            var icon = new Sit.Image.from_icon_name (_icon_for (it));
             icon.pixel_size = 64;
-            icon.halign = Gtk.Align.CENTER;
-            icon.valign = Gtk.Align.CENTER;
+            icon.halign = Sit.Align.CENTER;
+            icon.valign = Sit.Align.CENTER;
             frame.child = poster;
             frame.add_overlay (icon);
             if (!it.kind.is_container ()) poster.add_css_class ("videos-poster-video");
@@ -403,25 +403,25 @@ namespace Singularity.Apps.Videos {
             }
 
             if (it.duration_ms > 0 || it.get_extra ("live") == "true") {
-                var badge = new Gtk.Label (it.get_extra ("live") == "true" ? _("Live") : it.display_duration ());
+                var badge = new Sit.Label (it.get_extra ("live") == "true" ? _("Live") : it.display_duration ());
                 badge.add_css_class ("videos-duration");
                 badge.add_css_class ("numeric");
-                badge.halign = Gtk.Align.END;
-                badge.valign = Gtk.Align.END;
+                badge.halign = Sit.Align.END;
+                badge.valign = Sit.Align.END;
                 badge.margin_end = 6;
                 badge.margin_bottom = 6;
                 frame.add_overlay (badge);
             }
             if (it.get_extra ("progress") != null) {
-                var bar = new Gtk.ProgressBar ();
+                var bar = new Sit.ProgressBar ();
                 bar.fraction = double.parse (it.get_extra ("progress"));
-                bar.valign = Gtk.Align.END;
+                bar.valign = Sit.Align.END;
                 bar.add_css_class ("videos-progress");
                 frame.add_overlay (bar);
             }
             box.append (frame);
 
-            var title = new Gtk.Label (it.title);
+            var title = new Sit.Label (it.title);
             title.ellipsize = Pango.EllipsizeMode.END;
             title.lines = 2;
             title.wrap = true;
@@ -438,7 +438,7 @@ namespace Singularity.Apps.Videos {
                 sub = sub != "" ? "%s, %s".printf (sub, it.attribution) : it.attribution;
             }
             if (sub != "") {
-                var s = new Gtk.Label (sub);
+                var s = new Sit.Label (sub);
                 s.ellipsize = Pango.EllipsizeMode.END;
                 s.max_width_chars = 22;
                 s.width_chars = 22;
@@ -453,8 +453,8 @@ namespace Singularity.Apps.Videos {
             return child;
         }
 
-        private void _attach_menu (Gtk.Widget w, MediaItem it) {
-            var click = new Gtk.GestureClick ();
+        private void _attach_menu (Sit.Widget w, MediaItem it) {
+            var click = new Sit.GestureClick ();
             click.button = Gdk.BUTTON_SECONDARY;
             click.pressed.connect ((n, x, y) => {
                 var menu = new Singularity.Widgets.ContextMenu (w);

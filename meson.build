@@ -10,7 +10,7 @@ subdir('po')
 gnome = import('gnome')
 cc    = meson.get_compiler('c')
 
-gtk_dep       = dependency('gtk4')
+gtk_dep       = dependency('sit-1')
 gee_dep       = dependency('gee-0.8')
 gst_dep       = dependency('gstreamer-1.0')
 gst_video_dep = dependency('gstreamer-video-1.0')

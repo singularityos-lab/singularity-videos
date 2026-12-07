@@ -3,33 +3,33 @@ namespace Singularity.Apps.Videos {
     [GtkTemplate (ui = "/dev/sinty/videos/ui/player.ui")]
     public class PlayerWindow : Singularity.Widgets.Window, MprisTarget {
 
-        [GtkChild] unowned Gtk.Overlay     player_overlay;
-        [GtkChild] unowned Gtk.Picture     video_picture;
-        [GtkChild] unowned Gtk.Box         overlay_box;
-        [GtkChild] unowned Gtk.Box         controls_box;
-        [GtkChild] unowned Gtk.Box         seek_slot;
-        [GtkChild] unowned Gtk.Label       elapsed_lbl;
-        [GtkChild] unowned Gtk.Button      remaining_btn;
-        [GtkChild] unowned Gtk.MenuButton  volume_btn;
-        [GtkChild] unowned Gtk.Button      play_btn;
-        [GtkChild] unowned Gtk.MenuButton  tracks_btn;
-        [GtkChild] unowned Gtk.MenuButton  speed_btn;
-        [GtkChild] unowned Gtk.Button      fullscreen_btn;
+        [GtkChild] unowned Sit.Overlay     player_overlay;
+        [GtkChild] unowned Sit.Picture     video_picture;
+        [GtkChild] unowned Sit.Box         overlay_box;
+        [GtkChild] unowned Sit.Box         controls_box;
+        [GtkChild] unowned Sit.Box         seek_slot;
+        [GtkChild] unowned Sit.Label       elapsed_lbl;
+        [GtkChild] unowned Sit.Button      remaining_btn;
+        [GtkChild] unowned Sit.MenuButton  volume_btn;
+        [GtkChild] unowned Sit.Button      play_btn;
+        [GtkChild] unowned Sit.MenuButton  tracks_btn;
+        [GtkChild] unowned Sit.MenuButton  speed_btn;
+        [GtkChild] unowned Sit.Button      fullscreen_btn;
 
         private const int64 SKIP_NS = 10000000000;
         private const uint HIDE_DELAY_MS = 2500;
         private const double[] RATES = { 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0 };
 
-        private Gtk.Stack _stack;
+        private Sit.Stack _stack;
         private GstPlayer _player;
         private SeekBar _seek;
         private Singularity.Widgets.Clamp _controls_clamp;
         private Singularity.Widgets.HingeSplit _hinge;
         private Singularity.Widgets.StatusPage _error_page;
-        private Gtk.Widget? _bubble_row = null;
-        private Gtk.Scale _volume_scale;
-        private Gtk.Label _volume_value;
-        private Gtk.Label _speed_label;
+        private Sit.Widget? _bubble_row = null;
+        private Sit.Scale _volume_scale;
+        private Sit.Label _volume_value;
+        private Sit.Label _speed_label;
 
         private bool _is_playing = false;
         private Singularity.Widgets.LiveTextSession? _live_text = null;
@@ -46,7 +46,7 @@ namespace Singularity.Apps.Videos {
         private string _tracks_sig = "";
         private Singularity.Animation.TimedAnimation? _fade = null;
 
-        private Gtk.FileChooserNative? _open_dialog = null;
+        private Sit.FileChooserNative? _open_dialog = null;
 
         private string _uri = "";
         private VideoHistory _history = new VideoHistory ();
@@ -59,27 +59,27 @@ namespace Singularity.Apps.Videos {
         private GLib.SimpleAction _rate_action;
         private GLib.SimpleAction _subtitle_action;
         private GLib.SimpleAction _audio_action;
-        private Gtk.Button _share_btn;
-        private Gtk.Button _open_btn;
-        private Gtk.Button _trim_btn;
-        private Gtk.Button _trim_done_btn;
-        private Gtk.Button _trim_export_btn;
+        private Sit.Button _share_btn;
+        private Sit.Button _open_btn;
+        private Sit.Button _trim_btn;
+        private Sit.Button _trim_done_btn;
+        private Sit.Button _trim_export_btn;
         private TrimView? _trim = null;
         private VideoLibrary _library;
-        private Gtk.Button _sidebar_btn;
-        private Gtk.Button _embed_back_btn;
-        private Gtk.Button _browser_btn;
+        private Sit.Button _sidebar_btn;
+        private Sit.Button _embed_back_btn;
+        private Sit.Button _browser_btn;
         private bool _sidebar_wanted = true;
         private string _stream_uri = "";
         private Singularity.MediaSources.MediaItem? _stream_item = null;
         private Singularity.Collab.PlayTogether? _together = null;
         private Singularity.Collab.PlayTogether? _together_pending = null;
         private bool _together_view_only = false;
-        private Gtk.Label _together_label;
+        private Sit.Label _together_label;
         private uint _together_tick = 0;
         private int _together_serial = 0;
 
-        public PlayerWindow (Gtk.Application app) {
+        public PlayerWindow (Sit.Application app) {
             GLib.Object (application: app);
             default_width  = 960;
             default_height = 540;
@@ -212,21 +212,21 @@ namespace Singularity.Apps.Videos {
             _browser_btn.visible = false;
             _together_label = add_bubble_label ("");
             _together_label.tooltip_text = _("People Watching");
-            var together_click = new Gtk.GestureClick ();
+            var together_click = new Sit.GestureClick ();
             together_click.released.connect (() => _show_people_menu ());
             _together_label.add_controller (together_click);
             _together_label.visible = false;
             _trim_done_btn.visible = false;
             _trim_export_btn.visible = false;
-            for (Gtk.Widget? w = open_btn; w != null; w = w.get_parent ()) {
+            for (Sit.Widget? w = open_btn; w != null; w = w.get_parent ()) {
                 if (w.has_css_class ("singularity-hover-controls")) {
                     _bubble_row = w;
                     break;
                 }
             }
 
-            _stack = new Gtk.Stack ();
-            _stack.transition_type = Gtk.StackTransitionType.CROSSFADE;
+            _stack = new Sit.Stack ();
+            _stack.transition_type = Sit.StackTransitionType.CROSSFADE;
             _stack.hexpand = true;
             _stack.vexpand = true;
 
@@ -270,7 +270,7 @@ namespace Singularity.Apps.Videos {
             set_bubbles_on_hover (false);
         }
 
-        private Gtk.Widget _build_welcome_page () {
+        private Sit.Widget _build_welcome_page () {
             var wp = new Singularity.Widgets.WelcomePage ();
             wp.app_icon_name = "dev.sinty.videos";
             wp.title         = _("Videos");
@@ -306,33 +306,33 @@ namespace Singularity.Apps.Videos {
             return wp;
         }
 
-        private Gtk.Widget _build_error_page () {
+        private Sit.Widget _build_error_page () {
             _error_page = new Singularity.Widgets.StatusPage ();
             _error_page.icon_name = "video-x-generic";
             _error_page.title = _("Can't Play This Video");
-            var again = new Gtk.Button.with_label (_("Open Another Video"));
+            var again = new Sit.Button.with_label (_("Open Another Video"));
             again.add_css_class ("suggested-action");
             again.add_css_class ("pill");
-            again.halign = Gtk.Align.CENTER;
+            again.halign = Sit.Align.CENTER;
             again.clicked.connect (() => open_file_dialog ());
             _error_page.child = again;
             return _error_page;
         }
 
-        private Gtk.Widget _build_player_page () {
+        private Sit.Widget _build_player_page () {
             player_overlay.add_css_class ("videos-player");
             if (Singularity.TextRecognition.Recognizer.get_default ().available) {
                 _live_text = new Singularity.Widgets.LiveTextSession ();
                 _live_text.view.set_geometry_func ((out ox, out oy, out scale) => _frame_geometry (out ox, out oy, out scale));
                 player_overlay.add_overlay (_live_text.view);
                 _live_text.toggle.add_css_class ("singularity-hover-btn");
-                _live_text.toggle.halign = Gtk.Align.END;
-                _live_text.toggle.valign = Gtk.Align.START;
+                _live_text.toggle.halign = Sit.Align.END;
+                _live_text.toggle.valign = Sit.Align.START;
                 _live_text.toggle.margin_top = 64;
                 _live_text.toggle.margin_end = 12;
                 _live_text.toggle.visible = false;
                 player_overlay.add_overlay (_live_text.toggle);
-                _live_text.bar.valign = Gtk.Align.START;
+                _live_text.bar.valign = Sit.Align.START;
                 _live_text.bar.margin_top = 64;
                 player_overlay.add_overlay (_live_text.bar);
                 player_overlay.add_css_class ("singularity-hover-on-content");
@@ -379,14 +379,14 @@ namespace Singularity.Apps.Videos {
 
             _build_volume_popover ();
             _build_speed_menu ();
-            tracks_btn.direction = Gtk.ArrowType.UP;
+            tracks_btn.direction = Sit.ArrowType.UP;
             tracks_btn.menu_model = new GLib.Menu ();
             tracks_btn.popover.add_css_class ("singularity-app-menu");
-            foreach (var btn in new Gtk.MenuButton[] { volume_btn, tracks_btn, speed_btn }) {
+            foreach (var btn in new Sit.MenuButton[] { volume_btn, tracks_btn, speed_btn }) {
                 btn.notify["active"].connect (() => _poke ());
             }
 
-            var controls_motion = new Gtk.EventControllerMotion ();
+            var controls_motion = new Sit.EventControllerMotion ();
             controls_motion.enter.connect (() => _pointer_on_controls = true);
             controls_motion.leave.connect (() => {
                 _pointer_on_controls = false;
@@ -394,7 +394,7 @@ namespace Singularity.Apps.Videos {
             });
             _controls_clamp.add_controller (controls_motion);
 
-            var click = new Gtk.GestureClick ();
+            var click = new Sit.GestureClick ();
             click.pressed.connect ((n, x, y) => _on_video_click (click, n, x, y));
             overlay_box.add_controller (click);
 
@@ -402,36 +402,36 @@ namespace Singularity.Apps.Videos {
         }
 
         private void _build_volume_popover () {
-            var box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
+            var box = new Sit.Box (Sit.Orientation.HORIZONTAL, 8);
             box.add_css_class ("videos-volume");
 
-            var mute = new Gtk.ToggleButton ();
+            var mute = new Sit.ToggleButton ();
             mute.icon_name = "audio-volume-muted-symbolic";
             mute.tooltip_text = _("Mute");
             mute.action_name = "win.mute";
             box.append (mute);
 
-            _volume_scale = new Gtk.Scale.with_range (Gtk.Orientation.HORIZONTAL, 0, 100, 1);
+            _volume_scale = new Sit.Scale.with_range (Sit.Orientation.HORIZONTAL, 0, 100, 1);
             _volume_scale.draw_value = false;
             _volume_scale.hexpand = true;
-            _volume_scale.update_property (Gtk.AccessibleProperty.LABEL, _("Volume"), -1);
+            _volume_scale.update_property (Sit.AccessibleProperty.LABEL, _("Volume"), -1);
             _volume_scale.value_changed.connect (() => {
                 if (_syncing_volume) return;
                 _set_volume (_volume_scale.get_value () / 100.0);
             });
             box.append (_volume_scale);
 
-            _volume_value = new Gtk.Label ("100%");
+            _volume_value = new Sit.Label ("100%");
             _volume_value.add_css_class ("videos-volume-value");
             _volume_value.xalign = 1;
             box.append (_volume_value);
 
-            var popover = new Gtk.Popover ();
+            var popover = new Sit.Popover ();
             popover.child = box;
             volume_btn.popover = popover;
-            volume_btn.direction = Gtk.ArrowType.UP;
+            volume_btn.direction = Sit.ArrowType.UP;
 
-            var scroll = new Gtk.EventControllerScroll (Gtk.EventControllerScrollFlags.VERTICAL);
+            var scroll = new Sit.EventControllerScroll (Sit.EventControllerScrollFlags.VERTICAL);
             scroll.scroll.connect ((dx, dy) => {
                 _set_volume (_player.volume - dy * 0.05);
                 return true;
@@ -440,9 +440,9 @@ namespace Singularity.Apps.Videos {
         }
 
         private void _build_speed_menu () {
-            _speed_label = new Gtk.Label (_rate_label (1.0));
+            _speed_label = new Sit.Label (_rate_label (1.0));
             speed_btn.child = _speed_label;
-            speed_btn.direction = Gtk.ArrowType.UP;
+            speed_btn.direction = Sit.ArrowType.UP;
             var menu = new GLib.Menu ();
             foreach (double r in RATES) {
                 var item = new GLib.MenuItem (r == 1.0 ? _("Normal") : _rate_label (r), null);
@@ -458,7 +458,7 @@ namespace Singularity.Apps.Videos {
         }
 
         private void _connect_signals () {
-            var motion = new Gtk.EventControllerMotion ();
+            var motion = new Sit.EventControllerMotion ();
             motion.enter.connect ((x, y) => {
                 _last_x = x;
                 _last_y = y;
@@ -470,24 +470,24 @@ namespace Singularity.Apps.Videos {
                 _last_y = y;
                 _poke ();
             });
-            ((Gtk.Widget) this).add_controller (motion);
+            ((Sit.Widget) this).add_controller (motion);
 
-            var keys = new Gtk.EventControllerKey ();
-            keys.propagation_phase = Gtk.PropagationPhase.CAPTURE;
+            var keys = new Sit.EventControllerKey ();
+            keys.propagation_phase = Sit.PropagationPhase.CAPTURE;
             keys.key_pressed.connect (_on_key);
-            ((Gtk.Widget) this).add_controller (keys);
+            ((Sit.Widget) this).add_controller (keys);
 
-            var paste = new Gtk.EventControllerKey ();
-            paste.propagation_phase = Gtk.PropagationPhase.BUBBLE;
+            var paste = new Sit.EventControllerKey ();
+            paste.propagation_phase = Sit.PropagationPhase.BUBBLE;
             paste.key_pressed.connect ((keyval, keycode, state) => {
                 if ((keyval == Gdk.Key.v || keyval == Gdk.Key.V) && (state & Gdk.ModifierType.CONTROL_MASK) != 0 && !_on_trim ()) {
-                    if (get_focus () is Gtk.Editable) return false;
+                    if (get_focus () is Sit.Editable) return false;
                     _paste_address ();
                     return true;
                 }
                 return false;
             });
-            ((Gtk.Widget) this).add_controller (paste);
+            ((Sit.Widget) this).add_controller (paste);
 
             _stack.notify["visible-child-name"].connect (() => {
                 _update_media_actions ();
@@ -720,17 +720,17 @@ namespace Singularity.Apps.Videos {
         }
 
         private void _pick_for_trim () {
-            _open_dialog = new Gtk.FileChooserNative (
+            _open_dialog = new Sit.FileChooserNative (
                 _("Choose a Video to Trim"), this,
-                Gtk.FileChooserAction.OPEN, _("Trim"), _("Cancel"));
-            var filter = new Gtk.FileFilter ();
+                Sit.FileChooserAction.OPEN, _("Trim"), _("Cancel"));
+            var filter = new Sit.FileFilter ();
             filter.add_mime_type ("video/*");
             filter.add_mime_type ("audio/*");
             filter.name = _("Media Files");
             _open_dialog.add_filter (filter);
             _open_dialog.response.connect ((id) => {
                 var picked = _open_dialog.get_file ();
-                if (id == Gtk.ResponseType.ACCEPT && picked != null) _start_trim (picked);
+                if (id == Sit.ResponseType.ACCEPT && picked != null) _start_trim (picked);
                 _open_dialog = null;
             });
             _open_dialog.show ();
@@ -742,7 +742,7 @@ namespace Singularity.Apps.Videos {
                 return;
             }
             _trim.stop ();
-            var dlg = new Singularity.Widgets.ConfirmDialog ((Gtk.Application) application,
+            var dlg = new Singularity.Widgets.ConfirmDialog ((Sit.Application) application,
                 _("Discard Trim Edits?"), null,
                 _("The cuts, crop and clip changes have not been exported."),
                 _("Discard"), Singularity.Widgets.ConfirmDialog.ActionStyle.DESTRUCTIVE);
@@ -763,7 +763,7 @@ namespace Singularity.Apps.Videos {
             if (_trim == null || !_trim.has_media) return;
             _trim.stop ();
             string name = _trim.edl.get_clip (0).display_name ();
-            var dialog = new ExportDialog ((Gtk.Application) application, this, _trim.edl, name);
+            var dialog = new ExportDialog ((Sit.Application) application, this, _trim.edl, name);
             dialog.exported.connect ((path) => {
                 _trim.modified = false;
                 var toast = new Singularity.Widgets.Toast (_("Saved %s").printf (GLib.Path.get_basename (path)));
@@ -828,8 +828,8 @@ namespace Singularity.Apps.Videos {
             }
         }
 
-        private void _on_video_click (Gtk.GestureClick click, int n_press, double x, double y) {
-            var target = overlay_box.pick (x, y, Gtk.PickFlags.DEFAULT);
+        private void _on_video_click (Sit.GestureClick click, int n_press, double x, double y) {
+            var target = overlay_box.pick (x, y, Sit.PickFlags.DEFAULT);
             if (target != null && (target == _controls_clamp || target.is_ancestor (_controls_clamp))) return;
             if (_click_timer_id != 0) {
                 GLib.Source.remove (_click_timer_id);
@@ -888,7 +888,7 @@ namespace Singularity.Apps.Videos {
         }
 
         public void open_address_dialog () {
-            var dlg = new Singularity.Widgets.ConfirmDialog ((Gtk.Application) application, _("Open Address"), null,
+            var dlg = new Singularity.Widgets.ConfirmDialog ((Sit.Application) application, _("Open Address"), null,
                 _("Paste a link to a YouTube or PeerTube video, or to a video file."), _("Open"),
                 Singularity.Widgets.ConfirmDialog.ActionStyle.SUGGESTED);
             dlg.transient_for = this;
@@ -931,17 +931,17 @@ namespace Singularity.Apps.Videos {
         }
 
         public void open_file_dialog () {
-            _open_dialog = new Gtk.FileChooserNative (
+            _open_dialog = new Sit.FileChooserNative (
                 _("Open Video"), this,
-                Gtk.FileChooserAction.OPEN, _("Open"), _("Cancel"));
-            var filter = new Gtk.FileFilter ();
+                Sit.FileChooserAction.OPEN, _("Open"), _("Cancel"));
+            var filter = new Sit.FileFilter ();
             filter.add_mime_type ("video/*");
             filter.add_mime_type ("audio/*");
             filter.name = _("Media Files");
             _open_dialog.add_filter (filter);
             _open_dialog.response.connect ((id) => {
                 var picked = _open_dialog.get_file ();
-                if (id == Gtk.ResponseType.ACCEPT && picked != null)
+                if (id == Sit.ResponseType.ACCEPT && picked != null)
                     _play_file (picked);
                 _open_dialog = null;
             });
@@ -1148,7 +1148,7 @@ namespace Singularity.Apps.Videos {
             if (paintable == null || native == null) return;
             int w = paintable.get_intrinsic_width (), h = paintable.get_intrinsic_height ();
             if (w <= 0 || h <= 0) return;
-            var snap = new Gtk.Snapshot ();
+            var snap = new Sit.Snapshot ();
             paintable.snapshot (snap, w, h);
             var node = snap.to_node ();
             if (node == null) return;
@@ -1441,7 +1441,7 @@ namespace Singularity.Apps.Videos {
                     }
                     menu.append_section (_("Audio"), section);
                 }
-                ((Gtk.PopoverMenu) tracks_btn.popover).menu_model = menu;
+                ((Sit.PopoverMenu) tracks_btn.popover).menu_model = menu;
                 tracks_btn.visible = subs.length > 0 || audio.length > 1;
             }
             _subtitle_action.set_state (new GLib.Variant.int32 (_player.current_subtitle));
@@ -1498,9 +1498,9 @@ namespace Singularity.Apps.Videos {
                 && !_seek.dragging && !_has_open_popover (this);
         }
 
-        private static bool _has_open_popover (Gtk.Widget root) {
+        private static bool _has_open_popover (Sit.Widget root) {
             for (var child = root.get_first_child (); child != null; child = child.get_next_sibling ()) {
-                if (child is Gtk.Popover && child.visible)
+                if (child is Sit.Popover && child.visible)
                     return true;
                 if (_has_open_popover (child)) return true;
             }

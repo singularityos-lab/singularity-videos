@@ -1,6 +1,6 @@
 namespace Singularity.Apps.Videos {
 
-    public class PosterFrame : Gtk.Widget {
+    public class PosterFrame : Sit.Widget {
         public const int WIDTH = 224;
         public const int HEIGHT = 126;
 
@@ -11,7 +11,7 @@ namespace Singularity.Apps.Videos {
         }
 
         construct {
-            overflow = Gtk.Overflow.HIDDEN;
+            overflow = Sit.Overflow.HIDDEN;
             add_css_class ("videos-poster");
         }
 
@@ -23,16 +23,16 @@ namespace Singularity.Apps.Videos {
             }
         }
 
-        public override Gtk.SizeRequestMode get_request_mode () {
-            return Gtk.SizeRequestMode.CONSTANT_SIZE;
+        public override Sit.SizeRequestMode get_request_mode () {
+            return Sit.SizeRequestMode.CONSTANT_SIZE;
         }
 
-        public override void measure (Gtk.Orientation orientation, int for_size, out int minimum, out int natural, out int minimum_baseline, out int natural_baseline) {
-            minimum = natural = orientation == Gtk.Orientation.HORIZONTAL ? WIDTH : HEIGHT;
+        public override void measure (Sit.Orientation orientation, int for_size, out int minimum, out int natural, out int minimum_baseline, out int natural_baseline) {
+            minimum = natural = orientation == Sit.Orientation.HORIZONTAL ? WIDTH : HEIGHT;
             minimum_baseline = natural_baseline = -1;
         }
 
-        public override void snapshot (Gtk.Snapshot snap) {
+        public override void snapshot (Sit.Snapshot snap) {
             if (_paintable == null) {
                 base.snapshot (snap);
                 return;
