@@ -71,6 +71,12 @@ namespace Singularity.Apps.Videos {
         private bool _sidebar_wanted = true;
         private string _stream_uri = "";
         private Singularity.MediaSources.MediaItem? _stream_item = null;
+        private Singularity.Collab.PlayTogether? _together = null;
+        private Singularity.Collab.PlayTogether? _together_pending = null;
+        private bool _together_view_only = false;
+        private Gtk.Label _together_label;
+        private uint _together_tick = 0;
+        private int _together_serial = 0;
 
         public PlayerWindow (Gtk.Application app) {
             GLib.Object (application: app);
@@ -84,6 +90,7 @@ namespace Singularity.Apps.Videos {
             _player.finished.connect (() => {
                 _record (0, _player.duration_ns ());
                 _is_playing = false;
+                _report_together ();
                 _update_play_icon ();
                 _poke ();
                 _mpris.update ();
@@ -195,13 +202,19 @@ namespace Singularity.Apps.Videos {
             _trim_btn = add_bubble_icon ("edit-cut-symbolic", _("Trim"),
                                          () => enter_trim ());
             _share_btn = add_bubble_icon ("singularity-share-symbolic", _("Share"),
-                                          () => ((GLib.ActionGroup) this).activate_action ("share", null));
+                                          () => _show_share_menu ());
             _trim_done_btn = add_bubble_icon ("go-previous-symbolic", _("Close Trim"), () => _close_trim ());
             _trim_export_btn = add_bubble_suggested (_("Export…"), () => _export_trim ());
             _browser_btn = add_bubble_icon ("web-browser-symbolic", _("Open in Browser"), () => {
                 if (_library.embed.external_uri != "") _library.open_uri (_library.embed.external_uri);
             });
             _browser_btn.visible = false;
+            _together_label = add_bubble_label ("");
+            _together_label.tooltip_text = _("People Watching");
+            var together_click = new Gtk.GestureClick ();
+            together_click.released.connect (() => _show_people_menu ());
+            _together_label.add_controller (together_click);
+            _together_label.visible = false;
             _trim_done_btn.visible = false;
             _trim_export_btn.visible = false;
             for (Gtk.Widget? w = open_btn; w != null; w = w.get_parent ()) {
@@ -482,6 +495,7 @@ namespace Singularity.Apps.Videos {
             });
 
             close_request.connect (() => {
+                _stop_together ();
                 shutdown ();
                 return false;
             });
@@ -842,6 +856,7 @@ namespace Singularity.Apps.Videos {
             if (final) {
                 _mpris.seeked (target);
                 _update_position ();
+                _report_together ();
             }
         }
 
@@ -1129,6 +1144,176 @@ namespace Singularity.Apps.Videos {
             _live_text.toggle.visible = true;
         }
 
+        private void _show_share_menu () {
+            var menu = bubble_context_menu (_share_btn);
+            menu.add_item (_("Share…"), "singularity-share-symbolic", () => ((GLib.ActionGroup) this).activate_action ("share", null));
+            if (_together != null) {
+                if (_together.hosting) menu.add_item (_("Invite More People…"), "system-users-symbolic", () => _invite_together ());
+                menu.add_item (_("Stop Watching Together"), "process-stop-symbolic", () => _stop_together ());
+            } else if (_together_shareable () != null) {
+                menu.add_item (_("Watch Together…"), "system-users-symbolic", () => _start_together (false));
+                menu.add_item (_("Watch Together to View…"), "system-users-symbolic", () => _start_together (true));
+            }
+            menu.popup ();
+        }
+
+        private string? _together_shareable () {
+            if (_stream_item != null) return _stream_item.external_url != "" && Singularity.Collab.PlayTogether.is_remote_uri (_stream_item.external_url) && _stream_item.external_url == _stream_uri ? _stream_uri : null;
+            if (_uri.has_prefix ("file://") || Singularity.Collab.PlayTogether.is_remote_uri (_uri)) return _uri;
+            return null;
+        }
+
+        private void _start_together (bool view_only) {
+            string? uri = _together_shareable ();
+            if (uri == null) return;
+            string name = _stream_item != null ? _stream_item.title : GLib.File.new_for_uri (uri).get_basename ();
+            var t = new Singularity.Collab.PlayTogether ("Video", name, true);
+            try {
+                t.set_media (uri, name);
+            } catch (GLib.Error e) {
+                add_toast (new Singularity.Widgets.Toast (e.message));
+                return;
+            }
+            t.report (_is_playing, _player.position_ns () / 1000000, _player.rate);
+            _together_pending = t;
+            _together_view_only = view_only;
+            _invite_together ();
+        }
+
+        private void _invite_together () {
+            var t = _together ?? _together_pending;
+            if (t == null) return;
+            Singularity.Collab.Client.pick (_share_btn, true, (person) => {
+                t.session.share_with.begin (person, _together_view_only, (obj, res) => {
+                    try {
+                        t.session.share_with.end (res);
+                        if (_together == null) {
+                            _together_pending = null;
+                            attach_together (t);
+                        }
+                    } catch (GLib.Error e) {
+                        warning ("together: %s", e.message);
+                    }
+                });
+            });
+        }
+
+        public void attach_together (Singularity.Collab.PlayTogether t) {
+            _stop_together ();
+            _together = t;
+            t.session.person_joined.connect (() => _update_together_label ());
+            t.session.person_left.connect (() => _update_together_label ());
+            t.remote_state.connect ((playing, position, rate, author) => {
+                if (_together == t) _apply_shared ();
+            });
+            t.media_changed.connect (() => {
+                if (_together == t && !t.hosting) _load_shared_media ();
+            });
+            t.ended.connect (() => {
+                if (_together == t) _drop_together ();
+            });
+            _together_tick = GLib.Timeout.add_seconds (5, () => {
+                _apply_shared ();
+                return GLib.Source.CONTINUE;
+            });
+            _update_together_label ();
+            if (!t.hosting) _load_shared_media ();
+        }
+
+        private void _load_shared_media () {
+            var t = _together;
+            if (t == null || !t.has_media) return;
+            int serial = ++_together_serial;
+            _together_label.label = _("Getting the Video…");
+            _together_label.visible = true;
+            t.fetch_media.begin (null, (obj, res) => {
+                if (_together != t || serial != _together_serial) return;
+                try {
+                    string uri = t.fetch_media.end (res);
+                    bool playing;
+                    int64 position;
+                    double rate;
+                    t.current (out playing, out position, out rate);
+                    _play_stream (uri, null, null, position * 1000000);
+                    if (!playing) {
+                        _player.pause ();
+                        _is_playing = false;
+                        _update_play_icon ();
+                    }
+                    title = t.media_title;
+                } catch (GLib.Error e) {
+                    add_toast (new Singularity.Widgets.Toast (e.message));
+                }
+                _update_together_label ();
+            });
+        }
+
+        private void _apply_shared () {
+            var t = _together;
+            if (t == null || _player.duration_ns () <= 0) return;
+            bool playing;
+            int64 position;
+            double rate;
+            if (!t.current (out playing, out position, out rate)) return;
+            if (rate != _player.rate) {
+                _player.rate = rate;
+                _rate_action.set_state (new GLib.Variant.double (_player.rate));
+                _speed_label.label = _rate_label (_player.rate);
+            }
+            if (Singularity.Collab.PlayTogether.needs_seek (_player.position_ns () / 1000000, position)) {
+                _player.seek_ns (position * 1000000);
+                _mpris.seeked (position * 1000000);
+            }
+            _update_position ();
+            if (playing == _is_playing) return;
+            if (playing) _player.play ();
+            else _player.pause ();
+            _is_playing = playing;
+            _update_play_icon ();
+            _poke ();
+            _mpris.update ();
+            _sync_live_text ();
+        }
+
+        private void _report_together () {
+            if (_together == null) return;
+            _together.report (_is_playing, _player.position_ns () / 1000000, _player.rate);
+        }
+
+        private void _drop_together () {
+            if (_together_tick != 0) GLib.Source.remove (_together_tick);
+            _together_tick = 0;
+            _together = null;
+            _together_label.visible = false;
+        }
+
+        private void _stop_together () {
+            if (_together == null) return;
+            var t = _together;
+            _drop_together ();
+            t.stop.begin ();
+        }
+
+        private void _update_together_label () {
+            if (_together == null) {
+                _together_label.visible = false;
+                return;
+            }
+            var names = _together.session.people;
+            if (names.size == 0) _together_label.label = _together.hosting ? _("Waiting for People") : _("Watching Together");
+            else if (names.size == 1) _together_label.label = _("With %s").printf (names[0]);
+            else _together_label.label = _("With %s and %d More").printf (names[0], names.size - 1);
+            _together_label.visible = true;
+        }
+
+        private void _show_people_menu () {
+            if (_together == null) return;
+            var menu = bubble_context_menu (_together_label);
+            if (_together.hosting) menu.add_item (_("Invite More People…"), "system-users-symbolic", () => _invite_together ());
+            menu.add_item (_("Stop Watching Together"), "process-stop-symbolic", () => _stop_together ());
+            menu.popup ();
+        }
+
         private void _toggle_play () {
             if (_is_playing) {
                 _player.pause ();
@@ -1139,6 +1324,7 @@ namespace Singularity.Apps.Videos {
                 _player.play ();
                 _is_playing = true;
             }
+            _report_together ();
             _update_play_icon ();
             _poke ();
             _save_position ();
@@ -1150,6 +1336,7 @@ namespace Singularity.Apps.Videos {
             _player.pause ();
             _player.seek_to (0);
             _is_playing = false;
+            _report_together ();
             _update_play_icon ();
             _update_position ();
             _poke ();
@@ -1168,12 +1355,14 @@ namespace Singularity.Apps.Videos {
         private void _skip (int64 ns) {
             _player.skip (ns);
             _update_position ();
+            _report_together ();
         }
 
         private void _set_rate (double rate) {
             _player.rate = rate;
             _rate_action.set_state (new GLib.Variant.double (_player.rate));
             _speed_label.label = _rate_label (_player.rate);
+            _report_together ();
         }
 
         private void _set_volume (double volume) {

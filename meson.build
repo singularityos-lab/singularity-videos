@@ -45,6 +45,7 @@ sources = files(
   'src/history.vala',
   'src/mpris.vala',
   'src/seek_bar.vala',
+  'src/collab_bus.vala',
   'src/library/local_source.vala',
   'src/library/thumbnails.vala',
   'src/library/media_bin.vala',
@@ -169,6 +170,10 @@ if iride.found()
     install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'apps'
   )
 endif
+
+install_data('data/capabilities/dev.sinty.Collab.Video1.ini',
+  install_dir: get_option('datadir') / 'singularity' / 'capabilities'
+)
 
 videos_service_conf = configuration_data()
 videos_service_conf.set('bindir', get_option('prefix') / get_option('bindir'))

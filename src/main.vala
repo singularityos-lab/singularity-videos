@@ -144,6 +144,26 @@ namespace Singularity.Apps.Videos {
             add_action (act_quit);
         }
 
+        private uint _collab_bus_id = 0;
+
+        public override bool dbus_register (GLib.DBusConnection connection, string object_path) throws GLib.Error {
+            if (!base.dbus_register (connection, object_path)) return false;
+            _collab_bus_id = connection.register_object ("/dev/sinty/videos/Collab", new VideoCollabBus (this));
+            return true;
+        }
+
+        public override void dbus_unregister (GLib.DBusConnection connection, string object_path) {
+            if (_collab_bus_id != 0) connection.unregister_object (_collab_bus_id);
+            _collab_bus_id = 0;
+            base.dbus_unregister (connection, object_path);
+        }
+
+        public void join_together (string session, string title, string snapshot, string role, string from) {
+            var t = new Singularity.Collab.PlayTogether ("Video", title, false);
+            t.join (session, snapshot, role, from);
+            ensure_window ().attach_together (t);
+        }
+
         public PlayerWindow ensure_window () {
             activate ();
             return _player_window;
