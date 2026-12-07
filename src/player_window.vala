@@ -24,6 +24,7 @@ namespace Singularity.Apps.Videos {
         private GstPlayer _player;
         private SeekBar _seek;
         private Singularity.Widgets.Clamp _controls_clamp;
+        private Singularity.Widgets.HingeSplit _hinge;
         private Singularity.Widgets.StatusPage _error_page;
         private Gtk.Widget? _bubble_row = null;
         private Gtk.Scale _volume_scale;
@@ -352,7 +353,18 @@ namespace Singularity.Apps.Videos {
             _controls_clamp.margin_start = 16;
             _controls_clamp.margin_end = 16;
             _controls_clamp.margin_bottom = 16;
-            overlay_box.append (_controls_clamp);
+            _hinge = new Singularity.Widgets.HingeSplit ();
+            _hinge.overlay_bottom = true;
+            _hinge.top = player_overlay;
+            _hinge.bottom = _controls_clamp;
+            _hinge.notify["tabletop"].connect (() => {
+                if (!_hinge.tabletop) {
+                    _schedule_hide ();
+                    return;
+                }
+                _cancel_hide ();
+                _set_chrome_visible (true);
+            });
 
             _seek = new SeekBar ();
             seek_slot.append (_seek);
@@ -386,7 +398,7 @@ namespace Singularity.Apps.Videos {
             click.pressed.connect ((n, x, y) => _on_video_click (click, n, x, y));
             overlay_box.add_controller (click);
 
-            return player_overlay;
+            return _hinge;
         }
 
         private void _build_volume_popover () {
@@ -1482,7 +1494,7 @@ namespace Singularity.Apps.Videos {
         }
 
         private bool _can_hide () {
-            return _on_player () && _is_playing && !_pointer_on_controls
+            return _on_player () && _is_playing && !_pointer_on_controls && !_hinge.tabletop
                 && !_seek.dragging && !_has_open_popover (this);
         }
 
