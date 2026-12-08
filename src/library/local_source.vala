@@ -91,7 +91,7 @@ namespace Singularity.Apps.Videos {
             var page = new MediaPage (node == null || node == "" ? title : GLib.Path.get_basename (path));
             foreach (var it in yield list (path, c)) page.add (it);
             page.total = page.items.size;
-            if (page.items.size == 0 && (node == null || node == "")) page.notice = _("Videos you save in your Videos folder appear here.");
+            if (page.items.size == 0 && (node == null || node == "")) page.notice = _("No videos in your Videos folder.");
             return page;
         }
 

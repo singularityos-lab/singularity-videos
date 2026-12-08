@@ -744,7 +744,7 @@ namespace Singularity.Apps.Videos {
             _trim.stop ();
             var dlg = new Singularity.Widgets.ConfirmDialog ((Sit.Application) application,
                 _("Discard Trim Edits?"), null,
-                _("The cuts, crop and clip changes have not been exported."),
+                _("Cuts, crop and clip changes are not exported."),
                 _("Discard"), Singularity.Widgets.ConfirmDialog.ActionStyle.DESTRUCTIVE);
             dlg.transient_for = this;
             dlg.response.connect ((r) => {

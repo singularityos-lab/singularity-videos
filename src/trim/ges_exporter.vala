@@ -42,12 +42,12 @@ namespace Singularity.Apps.Videos {
             _total = edl.output_duration ();
             var segments = edl.segments ();
             if (segments.length == 0 || _total <= 0) {
-                error = _("Nothing is left to export.");
+                error = _("Nothing left to export.");
                 return false;
             }
             var encoders = Encoders.resolve (format);
             if (!encoders.complete ()) {
-                error = _("The encoders for %s are not installed.").printf (format.label ());
+                error = _("%s encoders not installed.").printf (format.label ());
                 return false;
             }
             int width, height, fps_n, fps_d;
@@ -72,7 +72,7 @@ namespace Singularity.Apps.Videos {
                                                     (Gst.ClockTime) seg.start, (Gst.ClockTime) seg.length (),
                                                     GES.TrackType.UNKNOWN);
                     if (ges_clip == null) {
-                        error = _("A clip could not be added to the timeline.");
+                        error = _("Couldn't add a clip to the timeline.");
                         return false;
                     }
                     string? effect = _effect_description (edl, clip);
@@ -92,7 +92,7 @@ namespace Singularity.Apps.Videos {
             _pipeline.set_timeline (timeline);
             string uri = GLib.File.new_for_path (path).get_uri ();
             if (!_pipeline.set_render_settings (uri, profile) || !_pipeline.set_mode (GES.PipelineFlags.RENDER)) {
-                error = _("The export could not be prepared.");
+                error = _("Couldn't prepare the export.");
                 return false;
             }
             var bus = _pipeline.get_bus ();
@@ -104,7 +104,7 @@ namespace Singularity.Apps.Videos {
                 return GLib.Source.CONTINUE;
             });
             if (_pipeline.set_state (Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE) {
-                error = _("The export could not start.");
+                error = _("Export failed to start.");
                 return false;
             }
             return true;

@@ -248,7 +248,7 @@ namespace Singularity.Apps.Videos {
                 return yield s.search (level.query, MediaKind.VIDEO, token, c);
             }
             var b = level.source as Browsable;
-            if (b == null) throw new MediaError.UNSUPPORTED (_("This source cannot be browsed"));
+            if (b == null) throw new MediaError.UNSUPPORTED (_("This source has no browsable library"));
             return yield b.browse (level.node, token, c);
         }
 
@@ -264,7 +264,7 @@ namespace Singularity.Apps.Videos {
                     if (level.query != null) {
                         _show_status ("system-search", _("No Results"), _("Try other words."), "", "");
                     } else if (level.source == null) {
-                        _show_section ("document-open-recent", _("Recent"), _("Videos you watch appear here."), {
+                        _show_section ("document-open-recent", _("Recent"), _("No videos watched yet."), {
                             "folder-open|" + _("Open Video") + "|" + _("Play a video from your device") + "|open-file",
                             "folder-videos|" + _("Browse Your Videos") + "|" + _("See the videos in your Videos folder") + "|browse-local"
                         });

@@ -8,7 +8,7 @@ namespace Singularity.Apps.Videos {
                 var discoverer = new Gst.PbUtils.Discoverer (20 * Gst.SECOND);
                 var info = discoverer.discover_uri (uri);
                 if (info.get_result () != Gst.PbUtils.DiscovererResult.OK) {
-                    error = _("The file could not be read.");
+                    error = _("Couldn't read the file.");
                     return null;
                 }
                 var videos = info.get_video_streams ();
@@ -38,7 +38,7 @@ namespace Singularity.Apps.Videos {
                     break;
                 }
                 if (clip.duration <= 0) {
-                    error = _("The length of the file is unknown.");
+                    error = _("Unknown file length.");
                     return null;
                 }
                 return clip;

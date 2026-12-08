@@ -97,7 +97,7 @@ namespace Singularity.Apps.Videos {
             foreach (var f in new ExportFormat[] { ExportFormat.MP4, ExportFormat.WEBM }) {
                 bool ok = Encoders.available (f);
                 var row = new Singularity.Widgets.ActionRow (f.label (),
-                    ok ? f.codecs () : _("Not available: the %s encoders are not installed").printf (f.codecs ()));
+                    ok ? f.codecs () : _("Unavailable: %s encoders not installed").printf (f.codecs ()));
                 var check = new Sit.CheckButton ();
                 check.valign = Sit.Align.CENTER;
                 if (first == null) first = check;
