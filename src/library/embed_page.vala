@@ -63,7 +63,7 @@ namespace Singularity.Apps.Videos {
             _ended_handler = player.ended.connect (() => state_changed ());
             _failed_handler = player.failed.connect ((msg) => {
                 _status.title = _("Can't Play This Video Here");
-                _status.description = msg != "" ? msg : _("The service did not start its player.");
+                _status.description = msg != "" ? msg : _("The service player failed to start.");
                 _status_action.visible = this.external_uri != "";
                 _stack.visible_child_name = "status";
                 state_changed ();

@@ -242,7 +242,7 @@ namespace Singularity.Apps.Videos {
                 string? error;
                 var clip = MediaProbe.probe.end (res, out error);
                 if (clip == null) {
-                    load_failed (_("Could not open %s: %s").printf (file.get_basename (), error ?? ""));
+                    load_failed (_("Can't open %s: %s").printf (file.get_basename (), error ?? ""));
                 } else {
                     var strip = new MediaStrip (clip.uri, clip.duration);
                     _timeline.attach_strip (clip, strip);

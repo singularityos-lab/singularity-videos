@@ -63,12 +63,12 @@ namespace Singularity.Apps.Videos {
         private bool _run (Segment[] segments, EditClip[] clips, string path, out string? error) {
             error = null;
             if (segments.length == 0 || _total <= 0) {
-                error = _("Nothing is left to export.");
+                error = _("Nothing left to export.");
                 return false;
             }
             var encoders = Encoders.resolve (_format);
             if (!encoders.complete ()) {
-                error = _("The encoders for %s are not installed.").printf (_format.label ());
+                error = _("%s encoders not installed.").printf (_format.label ());
                 return false;
             }
             if (!_build_encoder (encoders, path, out error)) {
@@ -148,11 +148,11 @@ namespace Singularity.Apps.Videos {
                 && aenc.link (mux)
                 && mux.link (sink);
             if (!linked) {
-                error = _("The export pipeline could not be built.");
+                error = _("Couldn't build the export pipeline.");
                 return false;
             }
             if (_encode.set_state (Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE) {
-                error = _("The encoder could not start.");
+                error = _("Encoder failed to start.");
                 return false;
             }
             return true;
@@ -288,12 +288,12 @@ namespace Singularity.Apps.Videos {
             var bus = dec.get_bus ();
             if (dec.set_state (Gst.State.PAUSED) == Gst.StateChangeReturn.FAILURE
                 || !_wait_async (dec, bus, out error)) {
-                if (error == null) error = _("The clip could not be opened.");
+                if (error == null) error = _("Couldn't open the clip.");
                 return false;
             }
             if (!dec.seek (1.0, Gst.Format.TIME, Gst.SeekFlags.FLUSH | Gst.SeekFlags.ACCURATE,
                            Gst.SeekType.SET, seg.start, Gst.SeekType.SET, seg.end)) {
-                error = _("The clip could not be positioned.");
+                error = _("Couldn't position the clip.");
                 return false;
             }
             if (!_wait_async (dec, bus, out error)) return false;
@@ -332,7 +332,7 @@ namespace Singularity.Apps.Videos {
                 }
                 return true;
             }
-            error = _("The clip took too long to open.");
+            error = _("Clip took too long to open.");
             return false;
         }
 

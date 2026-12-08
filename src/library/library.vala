@@ -198,7 +198,7 @@ namespace Singularity.Apps.Videos {
         public async void open_address (string text) {
             string? uri = normalize_address (text);
             if (uri == null) {
-                message (_("This is not a web address or a file."));
+                message (_("Not a web address or file."));
                 return;
             }
             if (uri.has_prefix ("file://")) {
@@ -261,7 +261,7 @@ namespace Singularity.Apps.Videos {
                     if (uri == "settings:app") shell.open_app_settings ("dev.sinty.videos");
                     else shell.open_settings ("accounts");
                 } catch (GLib.Error e) {
-                    message (_("Settings are not available: %s").printf (e.message));
+                    message (_("Settings unavailable: %s").printf (e.message));
                 }
                 return;
             }
@@ -330,7 +330,7 @@ namespace Singularity.Apps.Videos {
                     open_uri (pb.uri != "" ? pb.uri : item.external_url);
                     break;
                 default:
-                    message (_("This source cannot play videos here."));
+                    message (_("This source has no playable videos."));
                     break;
             }
         }
@@ -368,7 +368,7 @@ namespace Singularity.Apps.Videos {
             if (e == null || !e.remote) return false;
             var s = registry.find (e.source_id);
             if (s == null) {
-                message (_("The source of this video is not available."));
+                message (_("Video source unavailable."));
                 return true;
             }
             var it = new MediaItem (e.source_id, e.item_id, ItemKind.VIDEO, e.title);
