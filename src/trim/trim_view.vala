@@ -1,6 +1,6 @@
 namespace Singularity.Apps.Videos {
 
-    public class TrimView : Gtk.Box {
+    public class TrimView : Sit.Box {
 
         private const int THUMBNAILS = 12;
         private const int64 SECOND = NS_PER_SECOND;
@@ -24,21 +24,21 @@ namespace Singularity.Apps.Videos {
         private GstPlayer _player;
         private TrimCanvas _canvas;
         private TrimTimeline _timeline;
-        private Gtk.Label _clip_label;
-        private Gtk.Label _timecode;
-        private Gtk.Label _frame_label;
-        private Gtk.Label _length_label;
-        private Gtk.Button _play_btn;
-        private Gtk.ToggleButton _crop_btn;
-        private Gtk.MenuButton _aspect_btn;
-        private Gtk.Button _cut_btn;
-        private Gtk.Button _mark_in_btn;
-        private Gtk.Button _mark_out_btn;
-        private Gtk.Button _restore_btn;
-        private Gtk.Button _earlier_btn;
-        private Gtk.Button _later_btn;
-        private Gtk.Button _remove_btn;
-        private Gtk.FileChooserNative? _chooser = null;
+        private Sit.Label _clip_label;
+        private Sit.Label _timecode;
+        private Sit.Label _frame_label;
+        private Sit.Label _length_label;
+        private Sit.Button _play_btn;
+        private Sit.ToggleButton _crop_btn;
+        private Sit.MenuButton _aspect_btn;
+        private Sit.Button _cut_btn;
+        private Sit.Button _mark_in_btn;
+        private Sit.Button _mark_out_btn;
+        private Sit.Button _restore_btn;
+        private Sit.Button _earlier_btn;
+        private Sit.Button _later_btn;
+        private Sit.Button _remove_btn;
+        private Sit.FileChooserNative? _chooser = null;
 
         private int _current = -1;
         private bool _playing = false;
@@ -51,7 +51,7 @@ namespace Singularity.Apps.Videos {
         private bool _probing_first = false;
 
         construct {
-            orientation = Gtk.Orientation.VERTICAL;
+            orientation = Sit.Orientation.VERTICAL;
             spacing = 0;
             add_css_class ("videos-trim");
 
@@ -91,8 +91,8 @@ namespace Singularity.Apps.Videos {
                 _canvas.crop = edl.crop;
             });
 
-            var keys = new Gtk.EventControllerKey ();
-            keys.propagation_phase = Gtk.PropagationPhase.CAPTURE;
+            var keys = new Sit.EventControllerKey ();
+            keys.propagation_phase = Sit.PropagationPhase.CAPTURE;
             keys.key_pressed.connect (_on_key);
             add_controller (keys);
 
@@ -107,7 +107,7 @@ namespace Singularity.Apps.Videos {
             _sync_tools ();
         }
 
-        private Gtk.Widget _build_viewer_strip () {
+        private Sit.Widget _build_viewer_strip () {
             var bar = new Singularity.Widgets.ControlStrip (6, 6);
             bar.add_css_class ("videos-trim-strip");
 
@@ -146,7 +146,7 @@ namespace Singularity.Apps.Videos {
             _crop_btn = bar.add_icon_toggle ("singularity-markup-crop-symbolic", _("Crop (C)"), frame);
             _crop_btn.toggled.connect (() => _canvas.crop_mode = _crop_btn.active);
             _aspect_btn = bar.add_icon_menu ("videos-aspect-ratio-symbolic", _("Crop Ratio"), _aspect_menu (), frame);
-            _aspect_btn.direction = Gtk.ArrowType.UP;
+            _aspect_btn.direction = Sit.ArrowType.UP;
             bar.add_icon_button ("object-rotate-left-symbolic", _("Rotate Left"), frame).clicked.connect (() => rotate (-1));
             bar.add_icon_button ("object-rotate-right-symbolic", _("Rotate Right"), frame).clicked.connect (() => rotate (1));
 
@@ -158,11 +158,11 @@ namespace Singularity.Apps.Videos {
             return bar;
         }
 
-        private Gtk.Widget _build_clip_strip () {
+        private Sit.Widget _build_clip_strip () {
             var bar = new Singularity.Widgets.ControlStrip (6, 8);
             bar.add_css_class ("videos-trim-strip");
 
-            _clip_label = new Gtk.Label ("");
+            _clip_label = new Sit.Label ("");
             _clip_label.xalign = 0;
             _clip_label.ellipsize = Pango.EllipsizeMode.MIDDLE;
             _clip_label.hexpand = true;
@@ -330,16 +330,16 @@ namespace Singularity.Apps.Videos {
         }
 
         public void add_clips_dialog () {
-            var win = get_root () as Gtk.Window;
-            _chooser = new Gtk.FileChooserNative (_("Add Clips"), win, Gtk.FileChooserAction.OPEN, _("Add"), _("Cancel"));
+            var win = get_root () as Sit.Window;
+            _chooser = new Sit.FileChooserNative (_("Add Clips"), win, Sit.FileChooserAction.OPEN, _("Add"), _("Cancel"));
             _chooser.select_multiple = true;
-            var filter = new Gtk.FileFilter ();
+            var filter = new Sit.FileFilter ();
             filter.add_mime_type ("video/*");
             filter.add_mime_type ("audio/*");
             filter.name = _("Media Files");
             _chooser.add_filter (filter);
             _chooser.response.connect ((id) => {
-                if (id == Gtk.ResponseType.ACCEPT) {
+                if (id == Sit.ResponseType.ACCEPT) {
                     var files = _chooser.get_files ();
                     for (uint i = 0; i < files.get_n_items (); i++) {
                         var f = files.get_item (i) as GLib.File;
@@ -660,9 +660,9 @@ namespace Singularity.Apps.Videos {
             _set_checked (_mark_out_btn, clip != null && _timeline.mark_out >= 0);
         }
 
-        private static void _set_checked (Gtk.Widget w, bool on) {
-            if (on) w.set_state_flags (Gtk.StateFlags.CHECKED, false);
-            else w.unset_state_flags (Gtk.StateFlags.CHECKED);
+        private static void _set_checked (Sit.Widget w, bool on) {
+            if (on) w.set_state_flags (Sit.StateFlags.CHECKED, false);
+            else w.unset_state_flags (Sit.StateFlags.CHECKED);
         }
 
         private bool _on_key (uint keyval, uint keycode, Gdk.ModifierType state) {

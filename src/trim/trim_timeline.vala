@@ -1,6 +1,6 @@
 namespace Singularity.Apps.Videos {
 
-    public class TrimTimeline : Gtk.Widget {
+    public class TrimTimeline : Sit.Widget {
 
         private const int PAD = 12;
         private const int GAP = 8;
@@ -37,14 +37,14 @@ namespace Singularity.Apps.Videos {
 
         static construct {
             set_css_name ("videos-trim-timeline");
-            set_accessible_role (Gtk.AccessibleRole.SLIDER);
+            set_accessible_role (Sit.AccessibleRole.SLIDER);
         }
 
         construct {
             hexpand = true;
             height_request = TOP + STRIP + SPACING + WAVE + BOTTOM;
             focusable = true;
-            update_property (Gtk.AccessibleProperty.LABEL, _("Timeline"), -1);
+            update_property (Sit.AccessibleProperty.LABEL, _("Timeline"), -1);
             var style = Singularity.Style.StyleManager.get_default ();
             _accent.parse (style.accent_hex);
             style.notify["accent-hex"].connect (() => {
@@ -55,7 +55,7 @@ namespace Singularity.Apps.Videos {
             notify["mark-in"].connect (queue_draw);
             notify["mark-out"].connect (queue_draw);
 
-            var drag = new Gtk.GestureDrag ();
+            var drag = new Sit.GestureDrag ();
             drag.drag_begin.connect ((x, y) => _begin (x, y));
             drag.drag_update.connect ((dx, dy) => {
                 double sx, sy;
@@ -70,7 +70,7 @@ namespace Singularity.Apps.Videos {
             });
             add_controller (drag);
 
-            var motion = new Gtk.EventControllerMotion ();
+            var motion = new Sit.EventControllerMotion ();
             motion.motion.connect ((x, y) => {
                 int clip;
                 set_cursor_from_name (_handle_at (x, out clip) != Drag.NONE ? "ew-resize" : "pointer");
@@ -201,7 +201,7 @@ namespace Singularity.Apps.Videos {
             if (final && _drag != Drag.SCRUB) _edl.notify_changed ();
         }
 
-        public override void snapshot (Gtk.Snapshot snap) {
+        public override void snapshot (Sit.Snapshot snap) {
             if (_edl == null || _edl.size == 0) return;
             float strip_y = TOP;
             float wave_y = TOP + STRIP + SPACING;
@@ -222,7 +222,7 @@ namespace Singularity.Apps.Videos {
             }
         }
 
-        private void _draw_clip (Gtk.Snapshot snap, int index, float strip_y, float wave_y) {
+        private void _draw_clip (Sit.Snapshot snap, int index, float strip_y, float wave_y) {
             var clip = _edl.get_clip (index);
             float x = (float) _clip_x (index);
             float w = (float) _clip_w (index);
@@ -330,14 +330,14 @@ namespace Singularity.Apps.Videos {
             }
         }
 
-        private static void _band (Gtk.Snapshot snap, float x0, float x1, Graphene.Rect r, Gdk.RGBA color) {
+        private static void _band (Sit.Snapshot snap, float x0, float x1, Graphene.Rect r, Gdk.RGBA color) {
             float a = float.max (x0, r.origin.x);
             float b = float.min (x1, r.origin.x + r.size.width);
             if (b <= a) return;
             snap.append_color (color, Graphene.Rect ().init (a, r.origin.y, b - a, r.size.height));
         }
 
-        private static void _hatch (Gtk.Snapshot snap, float x0, float x1, Graphene.Rect r, Gdk.RGBA color) {
+        private static void _hatch (Sit.Snapshot snap, float x0, float x1, Graphene.Rect r, Gdk.RGBA color) {
             float a = float.max (x0, r.origin.x);
             float b = float.min (x1, r.origin.x + r.size.width);
             if (b <= a) return;
@@ -352,7 +352,7 @@ namespace Singularity.Apps.Videos {
             snap.pop ();
         }
 
-        private static void _handle (Gtk.Snapshot snap, float x, float y, float h, Gdk.RGBA color) {
+        private static void _handle (Sit.Snapshot snap, float x, float y, float h, Gdk.RGBA color) {
             var rect = Graphene.Rect ().init (x, y, HANDLE, h);
             var rounded = Gsk.RoundedRect ().init_from_rect (rect, 4);
             var shadow = Gdk.RGBA ();
