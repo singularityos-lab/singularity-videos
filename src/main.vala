@@ -45,8 +45,8 @@ namespace Singularity.Apps.Videos {
 
             var css = new Sit.CssProvider ();
             css.load_from_resource ("/dev/sinty/videos/style.css");
-            Sit.IconTheme.get_for_display (Gdk.Display.get_default ()).add_resource_path ("/dev/sinty/videos/icons");
-            Sit.StyleContext.add_provider_for_display (Gdk.Display.get_default (), css,
+            Sit.IconTheme.get_for_display (Sit.Display.get_default ()).add_resource_path ("/dev/sinty/videos/icons");
+            Sit.StyleContext.add_provider_for_display (Sit.Display.get_default (), css,
                 Sit.STYLE_PROVIDER_PRIORITY_USER + 1);
 
             var file_menu = new GLib.Menu ();

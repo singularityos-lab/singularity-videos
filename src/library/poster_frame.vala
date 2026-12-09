@@ -4,7 +4,7 @@ namespace Singularity.Apps.Videos {
         public const int WIDTH = 224;
         public const int HEIGHT = 126;
 
-        private Gdk.Paintable? _paintable = null;
+        private Sit.Paintable? _paintable = null;
 
         static construct {
             set_css_name ("videos-poster-frame");
@@ -15,7 +15,7 @@ namespace Singularity.Apps.Videos {
             add_css_class ("videos-poster");
         }
 
-        public Gdk.Paintable? paintable {
+        public Sit.Paintable? paintable {
             get { return _paintable; }
             set {
                 _paintable = value;

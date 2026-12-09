@@ -665,53 +665,53 @@ namespace Singularity.Apps.Videos {
             else w.unset_state_flags (Sit.StateFlags.CHECKED);
         }
 
-        private bool _on_key (uint keyval, uint keycode, Gdk.ModifierType state) {
-            var mods = Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK;
+        private bool _on_key (uint keyval, uint keycode, Sit.ModifierType state) {
+            var mods = Sit.ModifierType.CONTROL_MASK | Sit.ModifierType.ALT_MASK | Sit.ModifierType.SUPER_MASK;
             if ((state & mods) != 0) return false;
-            bool shift = (state & Gdk.ModifierType.SHIFT_MASK) != 0;
+            bool shift = (state & Sit.ModifierType.SHIFT_MASK) != 0;
             switch (keyval) {
-                case Gdk.Key.space:
-                case Gdk.Key.KP_Space:
+                case Sit.Key.space:
+                case Sit.Key.KP_Space:
                     toggle_play ();
                     return true;
-                case Gdk.Key.Left:
+                case Sit.Key.Left:
                     if (shift) seek_by (-SECOND); else step_frames (-1);
                     return true;
-                case Gdk.Key.Right:
+                case Sit.Key.Right:
                     if (shift) seek_by (SECOND); else step_frames (1);
                     return true;
-                case Gdk.Key.comma:
+                case Sit.Key.comma:
                     step_frames (-1);
                     return true;
-                case Gdk.Key.period:
+                case Sit.Key.period:
                     step_frames (1);
                     return true;
-                case Gdk.Key.i:
-                case Gdk.Key.I:
+                case Sit.Key.i:
+                case Sit.Key.I:
                     mark_in ();
                     return true;
-                case Gdk.Key.o:
-                case Gdk.Key.O:
+                case Sit.Key.o:
+                case Sit.Key.O:
                     mark_out ();
                     return true;
-                case Gdk.Key.bracketleft:
+                case Sit.Key.bracketleft:
                     set_start ();
                     return true;
-                case Gdk.Key.bracketright:
+                case Sit.Key.bracketright:
                     set_end ();
                     return true;
-                case Gdk.Key.Delete:
-                case Gdk.Key.BackSpace:
+                case Sit.Key.Delete:
+                case Sit.Key.BackSpace:
                     cut_selection ();
                     return true;
-                case Gdk.Key.Home:
+                case Sit.Key.Home:
                     go_to_edge (false);
                     return true;
-                case Gdk.Key.End:
+                case Sit.Key.End:
                     go_to_edge (true);
                     return true;
-                case Gdk.Key.c:
-                case Gdk.Key.C:
+                case Sit.Key.c:
+                case Sit.Key.C:
                     _crop_btn.active = !_crop_btn.active;
                     return true;
                 default:

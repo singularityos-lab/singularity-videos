@@ -34,11 +34,11 @@ namespace Singularity.Apps.Videos {
             }
         }
 
-        private Gdk.Paintable? _paintable = null;
+        private Sit.Paintable? _paintable = null;
         private CropBox _crop = new CropBox ();
         private Grab _grab = Grab.NONE;
         private CropBox _grab_start = new CropBox ();
-        private Gdk.RGBA _accent = Gdk.RGBA ();
+        private Sit.RGBA _accent = Sit.RGBA ();
 
         static construct {
             set_css_name ("videos-trim-canvas");
@@ -81,7 +81,7 @@ namespace Singularity.Apps.Videos {
             add_controller (motion);
         }
 
-        public void set_paintable (Gdk.Paintable? paintable) {
+        public void set_paintable (Sit.Paintable? paintable) {
             _paintable = paintable;
             if (paintable != null) {
                 paintable.invalidate_contents.connect (queue_draw);
@@ -139,7 +139,7 @@ namespace Singularity.Apps.Videos {
             var c = _crop_rect (f, _crop);
             float shade = (float) (0.55 + 0.25 * (1.0 - overlay_opacity));
             if (!_crop.is_identity () || overlay_opacity > 0.01) {
-                var dim = Gdk.RGBA ();
+                var dim = Sit.RGBA ();
                 dim.parse ("black");
                 dim.alpha = _crop.is_identity () ? 0 : shade;
                 _fill (snap, f.origin.x, f.origin.y, f.size.width, c.origin.y - f.origin.y, dim);
@@ -151,17 +151,17 @@ namespace Singularity.Apps.Videos {
             }
             if (overlay_opacity <= 0.01) return;
             float a = (float) overlay_opacity;
-            var white = Gdk.RGBA ();
+            var white = Sit.RGBA ();
             white.parse ("white");
             white.alpha = 0.35f * a;
             for (int i = 1; i < 3; i++) {
                 _fill (snap, c.origin.x + c.size.width * i / 3.0f, c.origin.y, 1, c.size.height, white);
                 _fill (snap, c.origin.x, c.origin.y + c.size.height * i / 3.0f, c.size.width, 1, white);
             }
-            var edge = Gdk.RGBA ();
+            var edge = Sit.RGBA ();
             edge.parse ("white");
             edge.alpha = 0.9f * a;
-            var border = Gsk.RoundedRect ().init_from_rect (c, 0);
+            var border = Sit.RoundedRect ().init_from_rect (c, 0);
             snap.append_border (border, { 2, 2, 2, 2 }, { edge, edge, edge, edge });
             var knob = _accent;
             knob.alpha = a;
@@ -177,7 +177,7 @@ namespace Singularity.Apps.Videos {
             _fill (snap, x1 - T / 2, y1 - L + T / 2, T, L, knob);
         }
 
-        private static void _fill (Sit.Snapshot snap, float x, float y, float w, float h, Gdk.RGBA color) {
+        private static void _fill (Sit.Snapshot snap, float x, float y, float w, float h, Sit.RGBA color) {
             if (w <= 0 || h <= 0 || color.alpha <= 0) return;
             snap.append_color (color, Graphene.Rect ().init (x, y, w, h));
         }

@@ -1,5 +1,5 @@
 using Gst;
-using Gdk;
+using Sit;
 
 namespace Singularity.Apps.Videos {
 
@@ -18,7 +18,7 @@ namespace Singularity.Apps.Videos {
         public signal void error_occurred (string message);
 
         /** The paintable to display in a Sit.Picture (null if sink unavailable). */
-        public Gdk.Paintable? paintable { get; private set; }
+        public Sit.Paintable? paintable { get; private set; }
 
         /** False when playbin could not be created. */
         public bool valid { get { return _playbin != null; } }

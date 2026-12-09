@@ -8,7 +8,7 @@ namespace Singularity.Apps.Videos {
         public string uri { get; construct; }
         public int64 duration { get; construct; }
 
-        public signal void thumbnail_ready (int index, Gdk.Texture texture);
+        public signal void thumbnail_ready (int index, Sit.Texture texture);
         public signal void waveform_ready ();
 
         private float[] _peaks = {};
@@ -18,14 +18,14 @@ namespace Singularity.Apps.Videos {
         }
         public int thumbnail_count { get; private set; default = 0; }
 
-        private Gdk.Texture?[] _thumbs = {};
+        private Sit.Texture?[] _thumbs = {};
         private int _stopped = 0;
 
         public MediaStrip (string uri, int64 duration) {
             GLib.Object (uri: uri, duration: duration);
         }
 
-        public Gdk.Texture? thumbnail (int index) {
+        public Sit.Texture? thumbnail (int index) {
             if (index < 0 || index >= _thumbs.length) return null;
             return _thumbs[index];
         }
@@ -40,7 +40,7 @@ namespace Singularity.Apps.Videos {
 
         public void load (int thumbnails, bool has_video, bool has_audio) {
             thumbnail_count = has_video ? int.max (1, thumbnails) : 0;
-            _thumbs = new Gdk.Texture?[thumbnail_count];
+            _thumbs = new Sit.Texture?[thumbnail_count];
             if (has_video) {
                 Async.dispatch(this, Async.Qos.UTILITY, (c) => {
                     _extract_frames ();
@@ -95,7 +95,7 @@ namespace Singularity.Apps.Videos {
             pipeline.set_state (Gst.State.NULL);
         }
 
-        private static Gdk.Texture? _texture (Gst.Sample sample) {
+        private static Sit.Texture? _texture (Gst.Sample sample) {
             unowned Gst.Caps? caps = sample.get_caps ();
             unowned Gst.Buffer? buffer = sample.get_buffer ();
             if (caps == null || buffer == null) return null;
@@ -107,7 +107,7 @@ namespace Singularity.Apps.Videos {
             int height = info.height;
             var bytes = new GLib.Bytes (map.data[0:stride * height]);
             buffer.unmap (map);
-            return new Gdk.MemoryTexture (info.width, height, Gdk.MemoryFormat.R8G8B8A8, bytes, stride);
+            return new Sit.MemoryTexture (info.width, height, Sit.MemoryFormat.R8G8B8A8, bytes, stride);
         }
 
         private void _extract_waveform () {

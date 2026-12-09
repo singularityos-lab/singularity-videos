@@ -1,10 +1,10 @@
 namespace Singularity.Apps.Videos {
 
     public class Thumbnails : GLib.Object {
-        public delegate void Ready (Gdk.Texture texture);
+        public delegate void Ready (Sit.Texture texture);
 
         private static Thumbnails? _default = null;
-        private Gee.HashMap<string, Gdk.Texture> _memory = new Gee.HashMap<string, Gdk.Texture> ();
+        private Gee.HashMap<string, Sit.Texture> _memory = new Gee.HashMap<string, Sit.Texture> ();
         private Gee.ArrayQueue<string> _frame_queue = new Gee.ArrayQueue<string> ();
         private Gee.HashMap<string, Gee.ArrayList<ReadyBox>> _waiting = new Gee.HashMap<string, Gee.ArrayList<ReadyBox>> ();
         private bool _frame_busy = false;
@@ -31,7 +31,7 @@ namespace Singularity.Apps.Videos {
             GLib.DirUtils.create_with_parents (_dir, 0700);
         }
 
-        public Gdk.Texture? cached (string key) {
+        public Sit.Texture? cached (string key) {
             return _memory[key];
         }
 
@@ -43,7 +43,7 @@ namespace Singularity.Apps.Videos {
             string path = _disk (key);
             if (!GLib.FileUtils.test (path, GLib.FileTest.EXISTS)) return false;
             try {
-                var tex = Gdk.Texture.from_filename (path);
+                var tex = Sit.Texture.from_filename (path);
                 _memory[key] = tex;
                 cb (tex);
                 return true;
@@ -52,7 +52,7 @@ namespace Singularity.Apps.Videos {
             }
         }
 
-        private void _deliver (string key, Gdk.Texture? tex) {
+        private void _deliver (string key, Sit.Texture? tex) {
             var list = _waiting[key];
             _waiting.unset (key);
             if (tex == null || list == null) return;
@@ -87,11 +87,11 @@ namespace Singularity.Apps.Videos {
                 return;
             }
             Singularity.HttpBody.read.begin (_session, msg, 16 * 1024 * 1024, GLib.Priority.LOW, null, (o, r) => {
-                Gdk.Texture? tex = null;
+                Sit.Texture? tex = null;
                 try {
                     var bytes = Singularity.HttpBody.read.end (r);
                     if (msg.status_code == 200 && bytes.get_size () > 0) {
-                        tex = Gdk.Texture.from_bytes (bytes);
+                        tex = Sit.Texture.from_bytes (bytes);
                         try {
                             GLib.FileUtils.set_data (_disk (url), bytes.get_data ());
                         } catch (GLib.Error e) {
@@ -122,10 +122,10 @@ namespace Singularity.Apps.Videos {
                 var png = _grab (GLib.File.new_for_path (path).get_uri (), disk);
                 background.finish ();
                 return () => {
-                    Gdk.Texture? tex = null;
+                    Sit.Texture? tex = null;
                     if (png) {
                         try {
-                            tex = Gdk.Texture.from_filename (disk);
+                            tex = Sit.Texture.from_filename (disk);
                         } catch (GLib.Error e) {
                         }
                     }
@@ -189,7 +189,7 @@ namespace Singularity.Apps.Videos {
                 bool dark = _dark (map.data, info.stride[0], info.width, info.height);
                 buffer.unmap (map);
                 if (dark && spot != spots[spots.length - 1]) continue;
-                var tex = new Gdk.MemoryTexture (info.width, info.height, Gdk.MemoryFormat.R8G8B8A8, bytes, info.stride[0]);
+                var tex = new Sit.MemoryTexture (info.width, info.height, Sit.MemoryFormat.R8G8B8A8, bytes, info.stride[0]);
                 ok = tex.save_to_png (out_path);
                 break;
             }

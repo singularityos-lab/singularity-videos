@@ -58,7 +58,7 @@ button.videos-ctrl {
 
 .videos-ctrl > button image,
 button.videos-ctrl image {
-    -gtk-icon-size: 18px;
+    -sit-icon-size: 18px;
     color: white;
 }
 
@@ -96,7 +96,7 @@ button.videos-ctrl.videos-play:active {
 }
 
 button.videos-ctrl.videos-play image {
-    -gtk-icon-size: 22px;
+    -sit-icon-size: 22px;
     color: #111111;
 }
 

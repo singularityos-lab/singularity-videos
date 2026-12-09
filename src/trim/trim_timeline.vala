@@ -33,7 +33,7 @@ namespace Singularity.Apps.Videos {
         private int64 _play_local = 0;
         private Drag _drag = Drag.NONE;
         private int _drag_clip = -1;
-        private Gdk.RGBA _accent = Gdk.RGBA ();
+        private Sit.RGBA _accent = Sit.RGBA ();
 
         static construct {
             set_css_name ("videos-trim-timeline");
@@ -208,14 +208,14 @@ namespace Singularity.Apps.Videos {
             for (int i = 0; i < _edl.size; i++) _draw_clip (snap, i, strip_y, wave_y);
             if (_play_clip >= 0 && _play_clip < _edl.size) {
                 float px = (float) _x_of (_play_clip, _play_local);
-                var white = Gdk.RGBA ();
+                var white = Sit.RGBA ();
                 white.parse ("white");
-                var shadow = Gdk.RGBA ();
+                var shadow = Sit.RGBA ();
                 shadow.parse ("rgba(0,0,0,0.5)");
                 snap.append_color (shadow, Graphene.Rect ().init (px - 2, 2, 4, get_height () - 4));
                 snap.append_color (white, Graphene.Rect ().init (px - 1, 2, 2, get_height () - 4));
                 var knob = Graphene.Rect ().init (px - 6, 0, 12, 10);
-                var rounded = Gsk.RoundedRect ().init_from_rect (knob, 3);
+                var rounded = Sit.RoundedRect ().init_from_rect (knob, 3);
                 snap.push_rounded_clip (rounded);
                 snap.append_color (white, knob);
                 snap.pop ();
@@ -229,17 +229,17 @@ namespace Singularity.Apps.Videos {
             if (w <= 1) return;
             var strip_rect = Graphene.Rect ().init (x, strip_y, w, STRIP);
             var wave_rect = Graphene.Rect ().init (x, wave_y, w, WAVE);
-            var bg = Gdk.RGBA ();
+            var bg = Sit.RGBA ();
             bg.parse ("#1d1f24");
             foreach (var r in new Graphene.Rect[] { strip_rect, wave_rect }) {
-                var rounded = Gsk.RoundedRect ().init_from_rect (r, 6);
+                var rounded = Sit.RoundedRect ().init_from_rect (r, 6);
                 snap.push_rounded_clip (rounded);
                 snap.append_color (bg, r);
                 snap.pop ();
             }
 
             MediaStrip? strip = _strips.has_key (clip) ? _strips[clip] : null;
-            var strip_clip = Gsk.RoundedRect ().init_from_rect (strip_rect, 6);
+            var strip_clip = Sit.RoundedRect ().init_from_rect (strip_rect, 6);
             snap.push_rounded_clip (strip_clip);
             if (strip != null && strip.thumbnail_count > 0) {
                 int n = strip.thumbnail_count;
@@ -254,16 +254,16 @@ namespace Singularity.Apps.Videos {
                     snap.pop ();
                 }
             } else if (!clip.has_video) {
-                var tint = Gdk.RGBA ();
+                var tint = Sit.RGBA ();
                 tint.parse ("#2a2f3a");
                 snap.append_color (tint, strip_rect);
             }
             snap.pop ();
 
-            var wave_clip = Gsk.RoundedRect ().init_from_rect (wave_rect, 6);
+            var wave_clip = Sit.RoundedRect ().init_from_rect (wave_rect, 6);
             snap.push_rounded_clip (wave_clip);
             if (strip != null && strip.peaks ().length > 0) {
-                var bar = Gdk.RGBA ();
+                var bar = Sit.RGBA ();
                 bar.parse ("#8fd3ff");
                 bar.alpha = 0.85f;
                 unowned float[] peaks = strip.peaks ();
@@ -277,13 +277,13 @@ namespace Singularity.Apps.Videos {
                     snap.append_color (bar, Graphene.Rect ().init (x + px, mid - h / 2, 1.5f, h));
                 }
             } else if (clip.has_audio) {
-                var line = Gdk.RGBA ();
+                var line = Sit.RGBA ();
                 line.parse ("rgba(255,255,255,0.18)");
                 snap.append_color (line, Graphene.Rect ().init (x + 6, wave_y + WAVE / 2.0f, w - 12, 1));
             }
             snap.pop ();
 
-            var shade = Gdk.RGBA ();
+            var shade = Sit.RGBA ();
             shade.parse ("rgba(0,0,0,0.68)");
             float in_x = (float) _x_of (index, clip.in_point);
             float out_x = (float) _x_of (index, clip.out_point);
@@ -292,9 +292,9 @@ namespace Singularity.Apps.Videos {
                 _band (snap, out_x, x + w, r, shade);
             }
 
-            var cut_shade = Gdk.RGBA ();
+            var cut_shade = Sit.RGBA ();
             cut_shade.parse ("rgba(20,4,6,0.72)");
-            var cut_edge = Gdk.RGBA ();
+            var cut_edge = Sit.RGBA ();
             cut_edge.parse ("#ff5a67");
             foreach (var c in clip.cuts ()) {
                 float cx0 = (float) _x_of (index, c.start);
@@ -318,10 +318,10 @@ namespace Singularity.Apps.Videos {
                 snap.append_color (line, Graphene.Rect ().init (sx1 - 1, strip_y - 4, 2, wave_y + WAVE - strip_y + 8));
             }
 
-            var frame_color = index == selected ? _accent : Gdk.RGBA () { red = 1, green = 1, blue = 1, alpha = 0.55f };
+            var frame_color = index == selected ? _accent : Sit.RGBA () { red = 1, green = 1, blue = 1, alpha = 0.55f };
             float fh = wave_y + WAVE - strip_y;
             var frame = Graphene.Rect ().init (in_x, strip_y, float.max (2, out_x - in_x), fh);
-            var frame_round = Gsk.RoundedRect ().init_from_rect (frame, 6);
+            var frame_round = Sit.RoundedRect ().init_from_rect (frame, 6);
             float bw = index == selected ? 3 : 1.5f;
             snap.append_border (frame_round, { bw, bw, bw, bw }, { frame_color, frame_color, frame_color, frame_color });
             if (index == selected) {
@@ -330,14 +330,14 @@ namespace Singularity.Apps.Videos {
             }
         }
 
-        private static void _band (Sit.Snapshot snap, float x0, float x1, Graphene.Rect r, Gdk.RGBA color) {
+        private static void _band (Sit.Snapshot snap, float x0, float x1, Graphene.Rect r, Sit.RGBA color) {
             float a = float.max (x0, r.origin.x);
             float b = float.min (x1, r.origin.x + r.size.width);
             if (b <= a) return;
             snap.append_color (color, Graphene.Rect ().init (a, r.origin.y, b - a, r.size.height));
         }
 
-        private static void _hatch (Sit.Snapshot snap, float x0, float x1, Graphene.Rect r, Gdk.RGBA color) {
+        private static void _hatch (Sit.Snapshot snap, float x0, float x1, Graphene.Rect r, Sit.RGBA color) {
             float a = float.max (x0, r.origin.x);
             float b = float.min (x1, r.origin.x + r.size.width);
             if (b <= a) return;
@@ -352,16 +352,16 @@ namespace Singularity.Apps.Videos {
             snap.pop ();
         }
 
-        private static void _handle (Sit.Snapshot snap, float x, float y, float h, Gdk.RGBA color) {
+        private static void _handle (Sit.Snapshot snap, float x, float y, float h, Sit.RGBA color) {
             var rect = Graphene.Rect ().init (x, y, HANDLE, h);
-            var rounded = Gsk.RoundedRect ().init_from_rect (rect, 4);
-            var shadow = Gdk.RGBA ();
+            var rounded = Sit.RoundedRect ().init_from_rect (rect, 4);
+            var shadow = Sit.RGBA ();
             shadow.parse ("rgba(0,0,0,0.45)");
             snap.append_outset_shadow (rounded, shadow, 0, 1, 0, 3);
             snap.push_rounded_clip (rounded);
             snap.append_color (color, rect);
             snap.pop ();
-            var grip = Gdk.RGBA ();
+            var grip = Sit.RGBA ();
             grip.parse ("rgba(0,0,0,0.55)");
             snap.append_color (grip, Graphene.Rect ().init (x + HANDLE / 2.0f - 1, y + h / 2 - 8, 2, 16));
         }

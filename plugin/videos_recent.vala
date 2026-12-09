@@ -37,7 +37,7 @@ public class VideosRecentMenu : GLib.Object, Singularity.DockContextMenuProvider
         var files = new GLib.List<GLib.File> ();
         files.append (GLib.File.new_for_uri (uri));
         try {
-            info.launch (files, Gdk.Display.get_default ().get_app_launch_context ());
+            info.launch (files, Sit.Display.get_default ().get_app_launch_context ());
         } catch (GLib.Error e) {
             warning ("videos-recent: %s", e.message);
         }

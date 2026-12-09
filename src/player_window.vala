@@ -480,7 +480,7 @@ namespace Singularity.Apps.Videos {
             var paste = new Sit.EventControllerKey ();
             paste.propagation_phase = Sit.PropagationPhase.BUBBLE;
             paste.key_pressed.connect ((keyval, keycode, state) => {
-                if ((keyval == Gdk.Key.v || keyval == Gdk.Key.V) && (state & Gdk.ModifierType.CONTROL_MASK) != 0 && !_on_trim ()) {
+                if ((keyval == Sit.Key.v || keyval == Sit.Key.V) && (state & Sit.ModifierType.CONTROL_MASK) != 0 && !_on_trim ()) {
                     if (get_focus () is Sit.Editable) return false;
                     _paste_address ();
                     return true;
@@ -787,41 +787,41 @@ namespace Singularity.Apps.Videos {
             return _stack != null && _stack.visible_child_name == "player";
         }
 
-        private bool _on_key (uint keyval, uint keycode, Gdk.ModifierType state) {
-            if (_stack.visible_child_name == "browse" && keyval == Gdk.Key.Left && (state & Gdk.ModifierType.ALT_MASK) != 0) {
+        private bool _on_key (uint keyval, uint keycode, Sit.ModifierType state) {
+            if (_stack.visible_child_name == "browse" && keyval == Sit.Key.Left && (state & Sit.ModifierType.ALT_MASK) != 0) {
                 _library.browse.go_back ();
                 return true;
             }
             if (!_on_player ()) return false;
             _poke ();
-            var mods = Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK;
+            var mods = Sit.ModifierType.CONTROL_MASK | Sit.ModifierType.ALT_MASK | Sit.ModifierType.SUPER_MASK;
             if ((state & mods) != 0) return false;
             switch (keyval) {
-                case Gdk.Key.space:
-                case Gdk.Key.KP_Space:
+                case Sit.Key.space:
+                case Sit.Key.KP_Space:
                     _toggle_play ();
                     return true;
-                case Gdk.Key.Left:
+                case Sit.Key.Left:
                     _skip (-SKIP_NS);
                     return true;
-                case Gdk.Key.Right:
+                case Sit.Key.Right:
                     _skip (SKIP_NS);
                     return true;
-                case Gdk.Key.Up:
+                case Sit.Key.Up:
                     _set_volume (_player.volume + 0.05);
                     return true;
-                case Gdk.Key.Down:
+                case Sit.Key.Down:
                     _set_volume (_player.volume - 0.05);
                     return true;
-                case Gdk.Key.f:
-                case Gdk.Key.F:
+                case Sit.Key.f:
+                case Sit.Key.F:
                     _toggle_fullscreen ();
                     return true;
-                case Gdk.Key.m:
-                case Gdk.Key.M:
+                case Sit.Key.m:
+                case Sit.Key.M:
                     _toggle_mute ();
                     return true;
-                case Gdk.Key.Escape:
+                case Sit.Key.Escape:
                     return leave_fullscreen ();
                 default:
                     return false;
@@ -841,7 +841,7 @@ namespace Singularity.Apps.Videos {
             }
             if (n_press != 1) return;
             var device = click.get_current_event_device ();
-            bool touch = device != null && device.source == Gdk.InputSource.TOUCHSCREEN;
+            bool touch = device != null && device.source == Sit.InputSource.TOUCHSCREEN;
             _click_timer_id = GLib.Timeout.add (250, () => {
                 _click_timer_id = 0;
                 if (!touch) {
@@ -1518,7 +1518,7 @@ namespace Singularity.Apps.Videos {
                 _fade = null;
             }
             double to = visible ? 1.0 : 0.0;
-            if (!get_settings ().gtk_enable_animations || !_controls_clamp.get_mapped ()) {
+            if (!get_settings ().sit_enable_animations || !_controls_clamp.get_mapped ()) {
                 _apply_chrome_opacity (to);
                 return;
             }
@@ -1541,13 +1541,13 @@ namespace Singularity.Apps.Videos {
             double h = _player.paintable.get_intrinsic_height ();
             if (w <= 0 || h <= 0) return;
 
-            var display  = Gdk.Display.get_default ();
+            var display  = Sit.Display.get_default ();
             var surface  = get_surface ();
-            Gdk.Monitor? mon = null;
+            Sit.Monitor? mon = null;
             if (surface != null)
                 mon = display.get_monitor_at_surface (surface);
             else if (display.get_monitors ().get_n_items () > 0)
-                mon = display.get_monitors ().get_item (0) as Gdk.Monitor;
+                mon = display.get_monitors ().get_item (0) as Sit.Monitor;
 
             double max_w = 1920, max_h = 1080;
             if (mon != null) {

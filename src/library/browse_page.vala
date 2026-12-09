@@ -455,10 +455,10 @@ namespace Singularity.Apps.Videos {
 
         private void _attach_menu (Sit.Widget w, MediaItem it) {
             var click = new Sit.GestureClick ();
-            click.button = Gdk.BUTTON_SECONDARY;
+            click.button = Sit.BUTTON_SECONDARY;
             click.pressed.connect ((n, x, y) => {
                 var menu = new Singularity.Widgets.ContextMenu (w);
-                Gdk.Rectangle rect = { (int) x, (int) y, 1, 1 };
+                Sit.Rectangle rect = { (int) x, (int) y, 1, 1 };
                 menu.set_pointing_to (rect);
                 if (it.playable) menu.add_item (_("Play"), "media-playback-start-symbolic", () => _activate (it));
                 if (it.browsable) menu.add_item (_("Open"), "go-next-symbolic", () => _activate (it));

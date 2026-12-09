@@ -34,7 +34,7 @@ namespace Singularity.Apps.Videos {
 
         private bool _hover = false;
         private double _hover_x = 0;
-        private Gdk.RGBA _accent = Gdk.RGBA ();
+        private Sit.RGBA _accent = Sit.RGBA ();
 
         static construct {
             set_css_name ("videos-seek-bar");
@@ -46,7 +46,7 @@ namespace Singularity.Apps.Videos {
             valign = Sit.Align.CENTER;
             height_request = 20;
             focusable = false;
-            cursor = new Gdk.Cursor.from_name ("pointer", null);
+            cursor = new Sit.Cursor.from_name ("pointer", null);
             update_property (Sit.AccessibleProperty.LABEL, _("Position"),
                              Sit.AccessibleProperty.VALUE_MIN, 0.0,
                              Sit.AccessibleProperty.VALUE_MAX, 100.0, -1);
@@ -125,7 +125,7 @@ namespace Singularity.Apps.Videos {
             float r = th / 2.0f;
             float x0 = (float) inset;
 
-            var white = Gdk.RGBA ();
+            var white = Sit.RGBA ();
             white.parse ("white");
 
             _bar (snap, x0, y, span, th, r, _with_alpha (white, 0.22f));
@@ -140,8 +140,8 @@ namespace Singularity.Apps.Videos {
 
             float knob = active ? KNOB : 10;
             var knob_rect = Graphene.Rect ().init (x0 + px - knob / 2, h / 2.0f - knob / 2, knob, knob);
-            var rounded = Gsk.RoundedRect ().init_from_rect (knob_rect, knob / 2);
-            var shadow = Gdk.RGBA ();
+            var rounded = Sit.RoundedRect ().init_from_rect (knob_rect, knob / 2);
+            var shadow = Sit.RGBA ();
             shadow.parse ("rgba(0,0,0,0.45)");
             snap.append_outset_shadow (rounded, shadow, 0, 1, 0, 3);
             snap.push_rounded_clip (rounded);
@@ -151,7 +151,7 @@ namespace Singularity.Apps.Videos {
             if (active && duration > 0) _preview (snap, w, h, white);
         }
 
-        private void _preview (Sit.Snapshot snap, int w, int h, Gdk.RGBA white) {
+        private void _preview (Sit.Snapshot snap, int w, int h, Sit.RGBA white) {
             double f = dragging ? fraction : _fraction_at (_hover_x);
             var layout = create_pango_layout (format_time ((int64) (f * duration)));
             var attrs = new Pango.AttrList ();
@@ -166,11 +166,11 @@ namespace Singularity.Apps.Videos {
             float bx = (cx - bw / 2).clamp (-(float) _inset (), (float) (w + _inset () - bw));
             float by = -bh - 12;
             var rect = Graphene.Rect ().init (bx, by, bw, bh);
-            var rounded = Gsk.RoundedRect ().init_from_rect (rect, bh / 2);
-            var shadow = Gdk.RGBA ();
+            var rounded = Sit.RoundedRect ().init_from_rect (rect, bh / 2);
+            var shadow = Sit.RGBA ();
             shadow.parse ("rgba(0,0,0,0.4)");
             snap.append_outset_shadow (rounded, shadow, 0, 2, 0, 8);
-            var fill = Gdk.RGBA ();
+            var fill = Sit.RGBA ();
             fill.parse ("rgba(0,0,0,0.78)");
             var edge = _with_alpha (white, 0.16f);
             snap.push_rounded_clip (rounded);
@@ -183,17 +183,17 @@ namespace Singularity.Apps.Videos {
             snap.restore ();
         }
 
-        private static Gdk.RGBA _with_alpha (Gdk.RGBA c, float a) {
+        private static Sit.RGBA _with_alpha (Sit.RGBA c, float a) {
             var out_c = c;
             out_c.alpha = a;
             return out_c;
         }
 
         private static void _bar (Sit.Snapshot snap, float x, float y, float width, float height,
-                                  float radius, Gdk.RGBA color) {
+                                  float radius, Sit.RGBA color) {
             if (width <= 0) return;
             var rect = Graphene.Rect ().init (x, y, width, height);
-            var rounded = Gsk.RoundedRect ().init_from_rect (rect, radius);
+            var rounded = Sit.RoundedRect ().init_from_rect (rect, radius);
             snap.push_rounded_clip (rounded);
             snap.append_color (color, rect);
             snap.pop ();
