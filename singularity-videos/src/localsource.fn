@@ -53,7 +53,8 @@ struct foundFile implements collections.Cloner<foundFile> {
 fn listVideos(path String, stop concurrent.Cancellation) collections.Vec<foundFile> {
     var folders = collections.NewVec<foundFile>()
     var files = collections.NewVec<foundFile>()
-    var reader = fs.OpenDir(path) else { return files }
+    const opened = fs.OpenDir(path) else { return files }
+    var reader = opened
     while !stop.IsRequested() {
         const next = reader.Next() else { break }
         const name = next else { break }
@@ -176,7 +177,7 @@ fn NewLocalVideosSource(root String) sources.MediaSource {
     const searched = text.Copy(root)
     source.SetSearch(fn(request sources.PageRequest) void capture($searched) { searchLocal(request, searched) })
     source.SetResolve(fn(request sources.PlayRequest) void {
-        const id = request.Item.Id
+        const id = text.Copy(request.Item.Id)
         if !text.StartsWith(id, "file:") {
             request.Done.Call(.Err(sources.NewProblem(.NotFound, i18n.Tr("Unknown item"))))
             return

@@ -2,6 +2,7 @@ package main
 
 import keyfile
 import sinty
+import sinty.cells
 import sinty.collections as collections
 import sinty.i18n as i18n
 import sit
@@ -49,8 +50,8 @@ struct HistoryEntry implements collections.Cloner<HistoryEntry> {
 
 /// The name of a file without its last extension.
 fn withoutExtension(name String) String {
-    const dot = texts.LastIndexOf(name, ".")
-    if dot > 0 { texts.Slice(name, 0, dot) } else { text.Copy(name) }
+    const dot = cells.LastIndexOf(name, ".")
+    if dot > 0 { cells.Substring(name, 0, dot) } else { text.Copy(name) }
 }
 
 /// The last part of an address, unescaped.
@@ -121,7 +122,7 @@ struct VideoHistory {
 
     /// Stores an entry as played now, and drops the oldest one when there are too many.
     fn RecordItem(self, entry HistoryEntry) void {
-        const group = entry.Uri
+        const group = text.Copy(entry.Uri)
         if !sinty.FileHistoryEnabled() || text.ByteLen(group) == 0 return
         var file = self.load()
         discard file.SetInt64(group, "position", entry.Position)

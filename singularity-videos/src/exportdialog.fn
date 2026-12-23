@@ -134,8 +134,8 @@ struct ExportDialog {
         const folder = gio.PathDirname(path)
         const stem = nameStem(name)
         self.choices.Edit(fn(&choices exportChoices) void capture(webm, mp4, folder, stem) {
-            choices.folder = folder
-            choices.baseName = stem
+            choices.folder = text.Copy(folder)
+            choices.baseName = text.Copy(stem)
             if webm { choices.format = .Webm }
             if mp4 { choices.format = .Mp4 }
         })
@@ -157,7 +157,7 @@ struct ExportDialog {
         const parts = self.parts
         parts.problem.SetVisible(false)
         const output = self.uniquePath()
-        self.choices.Edit(fn(&choices exportChoices) void capture(output) { choices.output = output })
+        self.choices.Edit(fn(&choices exportChoices) void capture(output) { choices.output = text.Copy(output) })
         const preset = self.preset()
         const chosen = self.format()
         const size = self.edits.OutputSize(preset)
@@ -169,7 +169,7 @@ struct ExportDialog {
         details.Append(trim.FormatTimecode(self.edits.OutputDuration()))
         parts.progressDetail.SetLabel(i18n.Fill(i18n.Tr("%s, %d × %d, %s"), details))
         parts.progress.SetFraction(0.0)
-        parts.progress.SetText(.Some("0%"))
+        parts.progress.SetText("0%")
         parts.stack.SetVisibleChildName("progress")
         parts.export.SetVisible(false)
         self.exporter.Start(trim.NewExportPlan(self.edits, chosen, preset, output, trim.ChooseExportBackend("")))
@@ -213,15 +213,16 @@ fn chosenPath(chosen String) String {
 
 /// A file name without its last extension.
 fn nameStem(name String) String {
-    const dot = texts.LastIndexOf(name, ".")
+    const dot = cells.LastIndexOf(name, ".")
     if dot <= 0 return text.Copy(name)
-    texts.Slice(name, 0, dot)
+    cells.Substring(name, 0, dot)
 }
 
-task showInFolder(path String, parent sit.Window) void {
+task showInFolder($path String, parent sit.Window) void {
     const launcher = sit.NewFileLauncherFor(path)
     const opening = launcher.OpenContainingFolder(.Some(parent), .None)
-    match $opening.wait() {
+    const opened = $opening.wait()
+    match opened {
         Ok(_): {}
         Err(problem): sit.Warning("videos", sit.LaunchErrorMessage(problem))
     }
@@ -412,7 +413,7 @@ fn connectExport(dialog ExportDialog) void {
     const bar = parts.progress
     discard dialog.exporter.OnProgress(fn(share f64) void capture(bar) {
         bar.SetFraction(share)
-        bar.SetText(.Some(format.I32(num.RoundInt(share * 100.0)) + "%"))
+        bar.SetText(format.I32(num.RoundInt(share * 100.0)) + "%")
     })
     const ended = dialog.Clone()
     discard dialog.exporter.OnFinished(fn(result trim.ExportResult) void capture($ended) { ended.finish(result) })

@@ -152,7 +152,7 @@ struct VideoBrowsePage {
             level.Scroll = saved.At(4).Double()
             restored.Push($level)
         }
-        self.state.Edit(fn(&state browseState) void capture($restored) { state.levels = restored })
+        self.state.Edit(fn(&state browseState) void capture(restored) { state.levels = collections.CloneVec(restored) })
         self.Reload()
     }
 
@@ -184,7 +184,7 @@ struct VideoBrowsePage {
     fn push(self, $level BrowseLevel) void {
         const place = self.scroll.GetVadjustment().GetValue()
         self.changeCurrent(fn(&older BrowseLevel) void capture(place) { older.Scroll = place })
-        self.state.Edit(fn(&state browseState) void capture($level) { state.levels.Push($level) })
+        self.state.Edit(fn(&state browseState) void capture(level) { state.levels.Push(level.Clone()) })
         self.Reload()
     }
 

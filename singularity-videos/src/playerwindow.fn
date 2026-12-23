@@ -208,7 +208,7 @@ struct PlayerWindow {
             const window = self.Clone()
             discard page.LoadFailed.Connect(fn(message String) void capture($window) { window.notice(message) })
             const kept = page.Clone()
-            self.trim.Edit(fn(&trim Option<TrimView>) void capture($kept) { trim = .Some(kept) })
+            self.trim.Edit(fn(&trim Option<TrimView>) void capture(kept) { trim = .Some(kept.Clone()) })
             discard self.parts.Stack.AddNamed(page.Root, "trim")
             return page
         }
@@ -312,7 +312,7 @@ struct PlayerWindow {
         const dialog = sinty.NewConfirmDialog(self.App.Window, i18n.Tr("Open Address"), "", i18n.Tr("Paste a link to a YouTube or PeerTube video, or to a video file."), i18n.Tr("Open"), .Suggested)
         const group = sinty.NewPreferencesGroup("")
         const entry = sinty.NewEntryRow(i18n.Tr("Address"), "")
-        group.AddRow(entry)
+        group.AddRow(entry.Row)
         dialog.CustomArea().Append(group.Root)
         dialog.SetPrimarySensitive(false)
         entry.OnChanged(fn() void capture(dialog, entry) { dialog.SetPrimarySensitive(NormalizeAddress(entry.Text()).IsSome()) })
@@ -382,7 +382,7 @@ struct PlayerWindow {
         const uri = self.uri()
         if uri == "" || !sinty.NotesAvailable() { return }
         const item = self.streamItem()
-        const target = cells.Peek<sources.MediaItem, String>(item, uri, fn(shown sources.MediaItem) String { text.Copy(shown.ExternalUrl) })
+        const target = cells.Peek<sources.MediaItem, String>(item, text.Copy(uri), fn(shown sources.MediaItem) String { text.Copy(shown.ExternalUrl) })
         if target == "" || text.StartsWith(target, "videos-source:") { return }
         const title = cells.Peek<sources.MediaItem, String>(item, uriBasename(uri), fn(shown sources.MediaItem) String { text.Copy(shown.Title) })
         const seconds = num.IntOf(self.Player.Position() / second())
@@ -415,14 +415,14 @@ struct PlayerWindow {
     }
 
     fn onKey(self, key u32, modifiers u32) bool {
-        const alt = modifiers & sit.ModifierTypeAltMask() != 0
+        const alt = (modifiers & sit.ModifierTypeAltMask()) != 0
         if alt && key == sit.KeyLeft() && self.page() == "browse" {
             self.Library.Browse.GoBack()
             return true
         }
         if !self.OnPlayer() { return false }
         self.poke()
-        if modifiers & (sit.ModifierTypeControlMask() | sit.ModifierTypeAltMask() | sit.ModifierTypeSuperMask()) != 0 { return false }
+        if (modifiers & (sit.ModifierTypeControlMask() | sit.ModifierTypeAltMask() | sit.ModifierTypeSuperMask())) != 0 { return false }
         if key == sit.Keyspace() || key == sit.KeyKP_Space() {
             self.togglePlay()
             return true
@@ -449,7 +449,7 @@ struct PlayerWindow {
 
     fn onPasteKey(self, key u32, modifiers u32) bool {
         if key != sit.Keyv() && key != sit.KeyV() { return false }
-        if modifiers & sit.ModifierTypeControlMask() == 0 || self.onTrim() { return false }
+        if (modifiers & sit.ModifierTypeControlMask()) == 0 || self.onTrim() { return false }
         match self.App.Window.GetFocus() {
             Some(focus): { if focus.AsEditable().IsSome() { return false } }
             None: {}
@@ -461,7 +461,7 @@ struct PlayerWindow {
     fn onVideoClick(self, click sit.GestureClick, count i32, x f64, y f64) void {
         const controls = self.parts.Controls
         match self.parts.OverlayBox.Pick(x, y, sit.PickFlagsDefault()) {
-            Some(target): { if target.Same(controls) || target.IsAncestor(controls) { return } }
+            Some(target): { if sameWidget(target.Id(), controls.Id()) || target.IsAncestor(controls) { return } }
             None: {}
         }
         self.dropTimer(fn(&state windowState) u32 {
@@ -566,7 +566,7 @@ struct PlayerWindow {
         }
         const uri = self.uri()
         const item = self.streamItem()
-        const address = cells.Peek<sources.MediaItem, String>(item, uri, fn(shown sources.MediaItem) String capture(uri) {
+        const address = cells.Peek<sources.MediaItem, String>(item, text.Copy(uri), fn(shown sources.MediaItem) String capture(uri) {
             if shown.ExternalUrl != "" { text.Copy(shown.ExternalUrl) } else { text.Copy(uri) }
         })
         const title = cells.Peek<sources.MediaItem, String>(item, "", fn(shown sources.MediaItem) String { text.Copy(shown.Title) })
@@ -938,7 +938,7 @@ fn NewPlayerWindow(host sinty.AppHost) PlayerWindow {
         state = cells.NewCell<windowState>(freshWindowState())
     }
     const known = window.Clone()
-    status.Edit(fn(&kept Option<PlayerWindow>) void capture($known) { kept = .Some(known) })
+    status.Edit(fn(&kept Option<PlayerWindow>) void capture(known) { kept = .Some(known.Clone()) })
     const stack = parts.Stack
     discard stack.AddNamed(parts.Welcome.Root, "welcome")
     discard stack.AddNamed(parts.Hinge.Widget, "player")

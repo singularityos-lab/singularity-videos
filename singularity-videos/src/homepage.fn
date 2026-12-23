@@ -125,11 +125,10 @@ struct VideoHomePage {
         self.recent.Box.SetVisible(watched.Len() > 0)
         self.library.Box.SetVisible(files.Len() > 0)
         const content = hasHero || files.Len() > 0
-        const kept = collections.CloneVec(files)
-        self.state.Edit(fn(&state homeState) void capture($hero, $watched, $kept, content) {
-            state.hero = hero
-            state.recent = watched
-            state.library = kept
+        self.state.Edit(fn(&state homeState) void capture(hero, watched, files, content) {
+            state.hero = cells.Peek<sources.MediaItem, Option<sources.MediaItem>>(hero, .None, fn(item sources.MediaItem) Option<sources.MediaItem> { .Some(item.Clone()) })
+            state.recent = collections.CloneVec(watched)
+            state.library = collections.CloneVec(files)
             state.hasContent = content
         })
     }
@@ -159,7 +158,8 @@ fn isFolder(item sources.MediaItem) bool {
 /// How much of a video was watched, 0 to 1, or -1 when it was not begun.
 fn progressOf(item sources.MediaItem) f64 {
     const saved = item.GetExtra("progress") else { return -1.0 }
-    num.ParseReal(saved) else { 0.0 }
+    const share = num.ParseReal(saved) else { 0.0 }
+    share
 }
 
 fn timeLeft(item sources.MediaItem) String {

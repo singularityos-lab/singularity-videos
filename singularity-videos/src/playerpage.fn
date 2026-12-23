@@ -60,7 +60,7 @@ fn controlMenu(icon String, tooltip String, style String) sit.MenuButton {
     if icon != "" { button.SetIconName(icon) }
     button.SetTooltipText(tooltip)
     button.AddCssClass(style)
-    button.SetDirection(.Up)
+    button.MenuButtonSetDirection(.Up)
     button
 }
 
@@ -139,7 +139,7 @@ fn buildVolumePopover(button sit.MenuButton) volumeControl {
     const scale = sit.NewScaleWithRange(.Horizontal, 0.0, 100.0, 1.0)
     scale.SetDrawValue(false)
     scale.SetHexpand(true)
-    scale.SetAccessibleLabel(i18n.Tr("Volume"))
+    scale.UpdateProperty(.Label, sit.AccessibleString(i18n.Tr("Volume")))
     box.Append(scale)
     const value = sit.NewLabel("100%")
     value.AddCssClass("videos-volume-value")
@@ -165,7 +165,8 @@ fn rateLabel(rate f64) String {
         digits -= 1
     }
     var decimals = format.I64(rest)
-    while text.ByteLen(decimals) < u64.From(digits) else { 0 } { decimals = "0" + decimals }
+    const wanted = u64.From(digits) else { 0 }
+    while text.ByteLen(decimals) < wanted { decimals = "0" + decimals }
     format.I64(whole) + "." + decimals + "×"
 }
 
@@ -176,9 +177,11 @@ fn buildSpeedMenu(button sit.MenuButton) sit.Label {
     const rates = playbackRates()
     var index = 0
     while index < 7 {
-        const rate = rates[index]
+        const at = usize.From(index) else { 0 }
+        const rate = rates[at]
+        const wording = if rate == 1.0 { i18n.Tr("Normal") } else { rateLabel(rate) }
         index += 1
-        const item = sit.NewMenuItem(.Some(if rate == 1.0 { i18n.Tr("Normal") } else { rateLabel(rate) }), .None)
+        const item = sit.NewMenuItem(.Some($wording), .None)
         item.SetActionAndTargetValue(.Some("win.rate"), .Some(gvariant.Double(rate)))
         menu.AppendItem(item)
     }

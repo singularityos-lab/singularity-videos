@@ -1,0 +1,43 @@
+package main
+
+fn normalized(typed String) String { NormalizeAddress(typed) else { "" } }
+
+test "typed addresses become web or file addresses" {
+    expect(normalized(" https://example.org/a.mp4 \n") == "https://example.org/a.mp4")
+    expect(normalized("youtu.be/abc") == "https://youtu.be/abc")
+    expect(normalized("www.example.org/v") == "https://www.example.org/v")
+    expect(normalized("/home/user/a video.mp4") == "")
+    expect(normalized("/home/user/video.mp4") == "file:///home/user/video.mp4")
+    expect(normalized("two words") == "")
+    expect(normalized("example") == "")
+}
+
+test "streams and media files are told from pages" {
+    expect(looksLikeMedia("https://example.org/live.M3U8?token=1") == true)
+    expect(looksLikeMedia("https://example.org/clip.webm") == true)
+    expect(looksLikeMedia("https://example.org/song.flac") == true)
+    expect(looksLikeMedia("https://example.org/watch?v=clip.webm") == false)
+}
+
+test "a moment link names the video and the second" {
+    const moment = momentOf("sinty-videos://moment?uri=file%3A%2F%2F%2Fa%20b.mp4&t=75") else { momentLink { uri = "" seconds = -1 } }
+    expect(moment.uri == "file:///a b.mp4")
+    expect(moment.seconds == 75)
+    expect(momentTime(75) == "1:15")
+    expect(momentTime(3675) == "1:01:15")
+}
+
+test "speeds are written without needless zeros" {
+    expect(rateLabel(1.0) == "1×")
+    expect(rateLabel(0.5) == "0.5×")
+    expect(rateLabel(1.25) == "1.25×")
+    expect(rateLabel(1.05) == "1.05×")
+}
+
+test "times of the assistant have one decimal" {
+    expect(secondsJson(0) == "0")
+    expect(secondsJson(1500000000) == "1.5")
+    expect(secondsJson(2000000000) == "2")
+    expect(hundredthsJson(0.55) == "0.55")
+    expect(hundredthsJson(1.0) == "1")
+}

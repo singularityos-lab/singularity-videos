@@ -26,7 +26,7 @@ struct Thumbnails {
     folder String
 
     fn Clone(self) Thumbnails {
-        Thumbnails { state = self.state.Clone() folder = self.folder }
+        Thumbnails { state = self.state.Clone() folder = text.Copy(self.folder) }
     }
 
     fn cached(self, key String) Option<sit.Texture> {
@@ -43,9 +43,11 @@ struct Thumbnails {
 
     /// Answers from memory or joins those who wait; false when the caller must load the picture.
     fn wait(self, key String, $ready fn(sit.Texture) void) bool {
+        var pending Option<fn(sit.Texture) void> = .Some($ready)
         match self.cached(key) {
             Some(texture): {
-                ready(texture)
+                const answer = replace pending with .None else { return true }
+                answer(texture)
                 return true
             }
             None: {}
@@ -55,20 +57,24 @@ struct Thumbnails {
             state.waiting.Set(key, cells.NewSignal<sit.Texture>())
             false
         })
-        self.state.With(fn(state thumbnailState) void capture(key, $ready) {
-            discard state.waiting.Visit(key, fn(list cells.Signal<sit.Texture>) void capture($ready) { discard list.Connect($ready) })
+        self.state.With(fn(state thumbnailState) void capture(key, &pending) {
+            discard state.waiting.Visit(key, fn(list cells.Signal<sit.Texture>) void capture(&pending) {
+                const listener = replace pending with .None else { return }
+                discard list.Connect($listener)
+            })
         })
         joined
     }
 
     fn deliver(self, key String, found Option<sit.Texture>) void {
-        const list = cells.Change<thumbnailState, Option<cells.Signal<sit.Texture>>>(self.state, fn(&state thumbnailState) Option<cells.Signal<sit.Texture>> capture(key, found) {
+        const waiting = cells.Change<thumbnailState, Option<cells.Signal<sit.Texture>>>(self.state, fn(&state thumbnailState) Option<cells.Signal<sit.Texture>> capture(key, found) {
             match found {
                 Some(texture): state.memory.Set(key, texture)
                 None: {}
             }
             state.waiting.Remove(key)
-        }) else { return }
+        })
+        const list = waiting else { return }
         const texture = found else { return }
         list.Emit(texture)
     }
@@ -87,16 +93,10 @@ struct Thumbnails {
         if self.wait(url, $ready) || self.fromDisk(url) return
         const thumbnails = self.Clone()
         const path = self.cachePath(url)
-        discard sinty.RunWithResult<Option<own bytes.Bytes>>($fn() Option<own bytes.Bytes> capture(url, path) { fetchPicture(url, path) }, fn(body Option<own bytes.Bytes>) void capture($thumbnails, url) {
-            var texture Option<sit.Texture> = .None
-            match body {
-                Some(data): match sit.NewTextureFromBytes(data) {
-                    Ok(made): { texture = .Some(made) }
-                    Err(_): {}
-                }
-                None: {}
-            }
-            thumbnails.deliver(url, texture)
+        const address = text.Copy(url)
+        const key = text.Copy(url)
+        discard sinty.RunWithResult<Option<own bytes.Bytes>>($fn() Option<own bytes.Bytes> capture($address, $path) { fetchPicture(address, path) }, fn(body Option<own bytes.Bytes>) void capture($thumbnails, $key) {
+            thumbnails.deliver(key, pictureOf(body))
         })
     }
 
@@ -104,7 +104,7 @@ struct Thumbnails {
     fn LoadVideoFrame(self, path String, stamp String, $ready fn(sit.Texture) void) void {
         const key = "frame:" + path + ":" + stamp
         if self.wait(key, $ready) || self.fromDisk(key) return
-        self.state.Edit(fn(&state thumbnailState) void capture(key) { state.frames.Append(key) })
+        self.state.Edit(fn(&state thumbnailState) void capture(key) { state.frames.Append(text.Copy(key)) })
         self.pump()
     }
 
@@ -113,19 +113,20 @@ struct Thumbnails {
             if state.busy || state.frames.Len() == 0 return .None
             state.busy = true
             const key = state.frames.At(0)
-            state.frames.RemoveAt(0)
+            state.frames = state.frames.WithoutAt(0)
             .Some(key)
         })
         const key = next else { return }
-        const uri = gio.LocalFileUri(texts.Slice(key, 6, texts.LastIndexOf(key, ":")))
+        const uri = gio.LocalFileUri(cells.Between(key, 6, cells.LastIndexOf(key, ":")))
         const disk = self.cachePath(key)
+        const target = text.Copy(disk)
         const thumbnails = self.Clone()
-        discard sinty.RunWithResult<bool>($fn() bool capture(uri, disk) {
+        discard sinty.RunWithResult<bool>($fn() bool capture($uri, $target) {
             const background = sinty.EnterBackgroundWork()
-            const saved = grabFrame(uri, disk)
+            const saved = grabFrame(uri, target)
             background.Finish()
             saved
-        }, fn(saved bool) void capture($thumbnails, key, disk) {
+        }, fn(saved bool) void capture($thumbnails, $key, $disk) {
             var texture Option<sit.Texture> = .None
             if saved {
                 match sit.NewTextureFromFilename(disk) {
@@ -146,8 +147,7 @@ var sharedThumbnails Option<Thumbnails> = .None
 /// The thumbnails every page shares.
 fn SharedThumbnails() Thumbnails {
     match sharedThumbnails.With(fn(found Option<Thumbnails>) Option<Thumbnails> {
-        const kept = found else { return .None }
-        .Some(kept.Clone())
+        cells.Peek<Thumbnails, Option<Thumbnails>>(found, .None, fn(kept Thumbnails) Option<Thumbnails> { .Some(kept.Clone()) })
     }) {
         Some(ready): { return ready }
         None: {}
@@ -164,21 +164,32 @@ fn SharedThumbnails() Thumbnails {
         folder = folder
     }
     const kept = made.Clone()
-    sharedThumbnails.Edit(fn(&slot Option<Thumbnails>) void capture($kept) { slot = .Some(kept) })
+    sharedThumbnails.Edit(fn(&slot Option<Thumbnails>) void capture(kept) { slot = .Some(kept.Clone()) })
     made
+}
+
+fn pictureOf(body Option<own bytes.Bytes>) Option<sit.Texture> {
+    match body {
+        Some(data): {
+            const made = sit.NewTextureFromBytes(data) else { return .None }
+            .Some(made)
+        }
+        None: .None
+    }
 }
 
 /// Reads a picture of at most 16 MiB and keeps it in a file.
 fn fetchPicture(url String, path String) Option<own bytes.Bytes> {
-    var request = sinty.NewHttpRequest("GET", url, bytes.FromText(""), 20, 16777216) else { return .None }
+    const created = sinty.NewHttpRequest("GET", url, bytes.FromText(""), 20, 16777216) else { return .None }
+    var request = created
     request.SetHeader("User-Agent", "Singularity-Videos/0.1") else { return .None }
     const response = sinty.HttpExchange($request) else { return .None }
     if response.Status != 200 return .None
     const size = response.Body.Len() else { return .None }
     if size == 0 return .None
-    const body = response.Body.Copy()
+    const body = response.Body.Copy() else { return .None }
     discard gio.FileSetContents(path, body)
-    .Some(body)
+    .Some($body)
 }
 
 /// Tells whether a picture is almost black, looking at one pixel in 81.
@@ -192,7 +203,7 @@ fn isDark(address u64, picture media.SamplePicture, stride i32) bool {
         while y < picture.Height {
             var x = 0
             while x < picture.Width {
-                const at = usize.From(y * stride + x * 4)
+                const at = usize.From(y * stride + x * 4) else { 0 }
                 sum += i64.From(*(data + at)) + i64.From(*(data + at + 1)) + i64.From(*(data + at + 2))
                 count += 3
                 x += 9
@@ -223,7 +234,8 @@ fn grabFrom(graph media.Element, sink media.Element, path String) bool {
     const last = if duration > 0 { 3 } else { 0 }
     var index = 0
     while index <= last {
-        const spot = spots[index]
+        const place = usize.From(index) else { 0 }
+        const spot = spots[place]
         if spot >= 0 {
             discard graph.Seek(1.0, media.SeekFlush() + media.SeekKeyUnit(), spot, -1)
             discard graph.WaitState(10000000000)
@@ -247,7 +259,7 @@ fn savePicture(sample media.Sample, picture media.SamplePicture, path String) bo
     const encoded = imaging.EncodePng(raster) else { return false }
     const data = encoded.ToBytes() else { return false }
     match gio.FileSetContents(path, data) {
-        Ok(_): true
+        Ok: true
         Err(_): false
     }
 }

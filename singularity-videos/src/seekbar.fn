@@ -155,7 +155,7 @@ struct SeekBar {
         drawBar(snapshot, x, y, boxWidth, boxHeight, shade(0.78))
         const edge = white(0.16)
         snapshot.AppendBorder(x, y, boxWidth, boxHeight, boxHeight / 2.0, [1.0, 1.0, 1.0, 1.0], [edge, edge, edge, edge])
-        drawLayout(snapshot, layout, x + 8.0, y + 3.0, white(1.0))
+        drawLayout(snapshot, $layout, x + 8.0, y + 3.0, white(1.0))
     }
 }
 
@@ -189,14 +189,14 @@ fn drawBar(snapshot sit.Snapshot, x f64, y f64, width f64, height f64, color sit
 }
 
 /// Draws laid out text at a spot of a snapshot.
-fn drawLayout(snapshot sit.Snapshot, layout sit.Layout, x f64, y f64, color sit.Rgba) void {
-    var shown = layout
-    const size = shown.PixelSize()
+fn drawLayout(snapshot sit.Snapshot, $layout sit.Layout, x f64, y f64, color sit.Rgba) void {
+    var measured = layout
+    const size = measured.PixelSize()
+    const shown = cells.NewCell<sit.Layout>($measured)
     snapshot.AppendCairo(x, y, f64.From(size.Width) + 1.0, f64.From(size.Height) + 1.0, fn(canvas sit.Canvas) void capture(shown, color, x, y) {
-        var drawn = shown
         canvas.SetSourceRgba(color.Red, color.Green, color.Blue, color.Alpha)
         canvas.MoveTo(x, y)
-        sit.ShowLayout(canvas, &drawn)
+        shown.Edit(fn(&drawn sit.Layout) void capture(canvas) { sit.ShowLayout(canvas, &drawn) })
     })
 }
 

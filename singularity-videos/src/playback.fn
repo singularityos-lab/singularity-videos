@@ -244,7 +244,7 @@ methods PlayerWindow {
             const ready = window.Player.Duration() > 0
             const tried = cells.Change<i32, i32>(attempts, fn(&count i32) i32 {
                 count += 1
-                count
+                count + 0
             })
             if !ready && tried <= 50 return true
             window.state.Edit(fn(&state windowState) void { state.resumeTimer = 0 })
@@ -284,11 +284,11 @@ methods PlayerWindow {
             if item.SourceId == LocalSourceId() return .None
             .Some(item.Clone())
         })
-        const key = cells.Peek<sources.MediaItem, String>(remote, order.Uri, fn(item sources.MediaItem) String { RemoteKey(item.SourceId, item.Id) })
+        const key = cells.Peek<sources.MediaItem, String>(remote, text.Copy(order.Uri), fn(item sources.MediaItem) String { RemoteKey(item.SourceId, item.Id) })
         const stream = text.Copy(order.Uri)
-        self.state.Edit(fn(&state windowState) void capture($remote, key, $stream) {
-            state.streamItem = remote
-            state.streamUri = stream
+        self.state.Edit(fn(&state windowState) void capture(remote, key, stream) {
+            state.streamItem = cells.Peek<sources.MediaItem, Option<sources.MediaItem>>(remote, .None, fn(item sources.MediaItem) Option<sources.MediaItem> { .Some(item.Clone()) })
+            state.streamUri = text.Copy(stream)
             state.uri = text.Copy(key)
             state.tracks = ""
         })
@@ -422,7 +422,7 @@ methods PlayerWindow {
         const done = self.Clone()
         fade.OnDone(fn() void capture($done, target) { done.applyChromeOpacity(target) })
         fade.Play()
-        self.state.Edit(fn(&state windowState) void capture($fade) { state.fade = .Some(fade) })
+        self.state.Edit(fn(&state windowState) void capture(fade) { state.fade = .Some(fade.Share()) })
     }
 
     fn applyChromeOpacity(self, opacity f64) void {
@@ -499,20 +499,23 @@ struct momentLink {
 
 /// The video and the time of a "sinty-videos://moment" link.
 fn momentOf(link String) Option<momentLink> {
-    const mark = texts.IndexOf(link, "?")
+    const mark = cells.IndexOf(link, "?", 0)
     if mark < 0 return .Some(momentLink { uri = "" seconds = 0 })
-    const pairs = texts.Split(texts.Slice(link, mark + 1, text.ByteLen(link)), 38)
+    const pairs = texts.Split(cells.Substring(link, mark + 1, -1), 38)
     var moment = momentLink { uri = "" seconds = 0 }
     var index = 0
     while index < pairs.Len() {
         const pair = pairs.At(index)
         index += 1
-        const equals = texts.IndexOf(pair, "=")
+        const equals = cells.IndexOf(pair, "=", 0)
         if equals < 0 return .None
-        const value = gio.UriUnescape(texts.Slice(pair, equals + 1, text.ByteLen(pair)), "", false) else { return .None }
-        const name = texts.Slice(pair, 0, equals)
-        if name == "uri" { moment.uri = value }
-        if name == "t" { moment.seconds = sinty.TryParseInt64(value) else { 0 } }
+        const value = gio.UriUnescape(cells.Substring(pair, equals + 1, -1), "", false) else { return .None }
+        const name = cells.Substring(pair, 0, equals)
+        if name == "uri" { moment.uri = text.Copy(value) }
+        if name == "t" {
+            const seconds = sinty.TryParseInt64(value) else { 0 }
+            moment.seconds = seconds
+        }
     }
     .Some(moment)
 }

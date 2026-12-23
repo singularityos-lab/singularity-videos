@@ -4,6 +4,7 @@ import sinty
 import sinty.cells
 import sinty.i18n as i18n
 import sit
+import std.text
 import texts
 
 struct heldWindow {
@@ -39,7 +40,7 @@ struct WindowHolder {
     fn Make(self) PlayerWindow {
         const window = NewPlayerWindow(self.host)
         const kept = window.Clone()
-        self.held.Edit(fn(&held heldWindow) void capture($kept) { held.window = .Some(kept) })
+        self.held.Edit(fn(&held heldWindow) void capture($kept) { held.window = .Some(kept.Clone()) })
         const id = window.App.Window.Id()
         const holder = self.Clone()
         discard window.App.Window.OnDestroy(fn() void capture($holder, id) { holder.forget(id) })
@@ -55,7 +56,7 @@ struct WindowHolder {
 
     fn askTrim(self) void { self.held.Edit(fn(&held heldWindow) void { held.trimFiles = true }) }
 
-    fn ask(self, wanted String) void { self.held.Edit(fn(&held heldWindow) void capture(wanted) { held.wanted = wanted + "" }) }
+    fn ask(self, wanted String) void { self.held.Edit(fn(&held heldWindow) void capture(wanted) { held.wanted = text.Copy(wanted) }) }
 
     /// Shows the window and does what the command line asked for.
     fn ShowRequested(self) PlayerWindow {

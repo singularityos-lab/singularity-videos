@@ -1,6 +1,7 @@
 package main
 
 import sinty
+import sinty.cells
 import sinty.numeric as num
 import sit.gio as gio
 import std.format
@@ -76,8 +77,8 @@ fn askedAddress(&arguments json.Object) Result<String, IntentProblem> {
         return .Ok(gio.LocalFileUri(path))
     }
     if url == "" return .Err(IntentProblem { failure = .InvalidArgument message = "give a path or a url" })
-    const colon = texts.IndexOf(url, ":")
-    const scheme = if colon > 0 { texts.Slice(url, 0, colon) } else { "" }
+    const colon = cells.IndexOf(url, ":", 0)
+    const scheme = if colon > 0 { cells.Substring(url, 0, colon) } else { "" }
     if scheme != "http" && scheme != "https" && scheme != "file" {
         return .Err(IntentProblem { failure = .InvalidArgument message = "only http, https and file addresses can be opened" })
     }
@@ -151,7 +152,8 @@ fn answerSettings(holder WindowHolder, call sinty.AgentCall) void {
         return
     }
     if audio != "" {
-        const index = num.Int(num.ParseReal(audio) else { -1.0 })
+        const asked = num.ParseReal(audio) else { -1.0 }
+        const index = num.Int(asked)
         if index < 0 || index >= player.AudioTracks().Len() {
             failed(call, IntentProblem { failure = .NotFound message = "the video has no audio track " + format.I32(index) })
             return
@@ -159,7 +161,8 @@ fn answerSettings(holder WindowHolder, call sinty.AgentCall) void {
         window.chooseTrack("audio-track", index)
     }
     if subtitle != "" {
-        const index = num.Int(num.ParseReal(subtitle) else { -2.0 })
+        const asked = num.ParseReal(subtitle) else { -2.0 }
+        const index = num.Int(asked)
         if index < -1 || index >= player.SubtitleTracks().Len() {
             failed(call, IntentProblem { failure = .NotFound message = "the video has no subtitle track " + format.I32(index) })
             return
@@ -174,7 +177,8 @@ fn answerSettings(holder WindowHolder, call sinty.AgentCall) void {
         }
         if window.OnPlayer() { window.setRate(speed) }
     }
-    if volume != "" { window.SetVolume(num.ParseReal(volume) else { window.Player.Volume() }) }
+    const level = num.ParseReal(volume) else { player.Volume() }
+    if volume != "" { window.SetVolume(level) }
     if muted != "" { window.SetMuted(muted == "true") }
     if full == "true" { window.App.Window.Fullscreen() }
     if full == "false" { discard window.App.LeaveFullscreen() }

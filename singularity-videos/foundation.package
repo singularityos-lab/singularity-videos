@@ -23,3 +23,4 @@ dependency sit 1.0.0 path ../../libsinty-own/sit/foundation/sit
 dependency sit.gio 1.0.0 path ../../libsinty-own/sit/foundation/gio
 dependency texts ^0.1.15 registry foundation
 dependency trim 0.1.0 path ../trim
+dependency sinty.values 0.1.0 path ../../libsinty-own/repo/values

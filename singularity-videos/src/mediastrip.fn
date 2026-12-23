@@ -7,6 +7,7 @@ import sinty.media as media
 import sinty.numeric as num
 import sit
 import std.format
+import std.text
 
 fn thumbnailHeight() i32 { 72 }
 
@@ -36,7 +37,7 @@ struct MediaStrip implements collections.Cloner<MediaStrip> {
     state cells.Cell<stripState>
 
     fn Clone(self) MediaStrip {
-        MediaStrip { Changed = self.Changed.Clone() uri = self.uri duration = self.duration stopped = self.stopped.Clone() state = self.state.Clone() }
+        MediaStrip { Changed = self.Changed.Clone() uri = text.Copy(self.uri) duration = self.duration stopped = self.stopped.Clone() state = self.state.Clone() }
     }
 
     fn ThumbnailCount(self) i32 {
@@ -88,11 +89,10 @@ struct MediaStrip implements collections.Cloner<MediaStrip> {
     }
 
     fn loadFrames(self, count i32) void {
-        const uri = self.uri
+        const uri = text.Copy(self.uri)
         const strip = self.Clone()
-        discard sinty.RunWithResult<Option<media.Element>>($fn() Option<media.Element> capture(uri) { openFrames(uri) }, fn(opened Option<media.Element>) void capture($strip, count) {
-            const graph = opened else { return }
-            strip.nextFrame(graph, 0, count)
+        discard sinty.RunWithResult<Option<media.Element>>($fn() Option<media.Element> capture($uri) { openFrames(uri) }, fn(opened Option<media.Element>) void capture($strip, count) {
+            cells.Look<media.Element>(opened, fn(graph media.Element) void capture(strip, count) { strip.nextFrame(graph, 0, count) })
         })
     }
 
@@ -107,10 +107,7 @@ struct MediaStrip implements collections.Cloner<MediaStrip> {
         const reader = graph.Share()
         const next = graph.Share()
         discard sinty.RunWithResult<Option<media.Sample>>($fn() Option<media.Sample> capture($reader, time) { readFrame(reader, time) }, fn(read Option<media.Sample>) void capture($strip, $next, index, count) {
-            match read {
-                Some(sample): strip.keepFrame(index, sample)
-                None: {}
-            }
+            cells.Look<media.Sample>(read, fn(sample media.Sample) void capture(strip, index) { strip.keepFrame(index, sample) })
             strip.nextFrame(next, index + 1, count)
         })
     }
@@ -130,15 +127,16 @@ struct MediaStrip implements collections.Cloner<MediaStrip> {
     }
 
     fn loadWave(self) void {
-        const uri = self.uri
+        const uri = text.Copy(self.uri)
         const stopped = self.stopped.Clone()
         const counted = self.duration * peaksPerSecond() / 1000000000
         const buckets = if counted > 1 { counted } else { 1 }
         const strip = self.Clone()
-        discard sinty.RunWithResult<Option<media.Waveform>>($fn() Option<media.Waveform> capture(uri, $stopped, buckets) { readWave(uri, stopped, buckets) }, fn(read Option<media.Waveform>) void capture($strip) {
+        discard sinty.RunWithResult<Option<media.Waveform>>($fn() Option<media.Waveform> capture($uri, $stopped, buckets) { readWave(uri, stopped, buckets) }, fn(read Option<media.Waveform>) void capture($strip) {
             if strip.isStopped() || !read.IsSome() return
-            var pending = read
-            strip.state.Edit(fn(&state stripState) void capture(&pending) { state.wave = replace pending with .None })
+            cells.Look<media.Waveform>(read, fn(wave media.Waveform) void capture(strip) {
+                strip.state.Edit(fn(&state stripState) void capture(wave) { state.wave = .Some(wave.Clone()) })
+            })
             strip.Changed.Emit()
         })
     }
@@ -161,7 +159,7 @@ struct MediaStrip implements collections.Cloner<MediaStrip> {
 
 fn NewMediaStrip(uri String, duration i64) MediaStrip {
     MediaStrip {
-        Changed = cells.NewSignal0() uri = uri duration = duration stopped = sinty.NewSharedCounter(0)
+        Changed = cells.NewSignal0() uri = text.Copy(uri) duration = duration stopped = sinty.NewSharedCounter(0)
         state = cells.NewCell<stripState>(stripState { thumbnails = collections.NewVec<stripThumbnail>() wave = .None })
     }
 }

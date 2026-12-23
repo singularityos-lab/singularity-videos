@@ -128,7 +128,7 @@ struct TrimView {
     }
 
     fn queueFile(self, uri String, first bool) void {
-        self.state.Edit(fn(&state trimState) void capture(uri) { state.queue.Append(uri) })
+        self.state.Edit(fn(&state trimState) void capture(uri) { state.queue.Append(text.Copy(uri)) })
         if !self.probing() { self.probeNext(first) }
     }
 
@@ -137,7 +137,7 @@ struct TrimView {
             state.probing = state.queue.Len() > 0
             if !state.probing return .None
             const uri = state.queue.At(0)
-            state.queue.RemoveAt(0)
+            state.queue = state.queue.WithoutAt(0)
             .Some(uri)
         })
         const uri = next else {
@@ -145,7 +145,7 @@ struct TrimView {
             return
         }
         const page = self.Clone()
-        trim.ProbeClip(uri, fn(result Result<trim.EditClip, String>) void capture($page, uri, first) {
+        trim.ProbeClip(uri, $fn(result Result<trim.EditClip, String>) void capture($page, uri, first) {
             match result {
                 Ok(clip): page.addClip(clip, first)
                 Err(problem): page.LoadFailed.Emit(i18n.Fill2(i18n.Tr("Can't open %s: %s"), uriBasename(uri), problem))
@@ -351,7 +351,7 @@ struct TrimView {
             }
             const tried = cells.Change<i32, i32>(attempts, fn(&count i32) i32 {
                 count += 1
-                count
+                count + 0
             })
             if tried <= 100 return true
             discard page.setRetry(0)
@@ -629,8 +629,8 @@ struct TrimView {
     }
 
     fn onKey(self, key u32, modifiers u32) bool {
-        if modifiers & (sit.ModifierTypeControlMask() | sit.ModifierTypeAltMask() | sit.ModifierTypeSuperMask()) != 0 return false
-        const shift = modifiers & sit.ModifierTypeShiftMask() != 0
+        if (modifiers & (sit.ModifierTypeControlMask() | sit.ModifierTypeAltMask() | sit.ModifierTypeSuperMask())) != 0 return false
+        const shift = (modifiers & sit.ModifierTypeShiftMask()) != 0
         if key == sit.Keyspace() || key == sit.KeyKP_Space() {
             self.TogglePlay()
             return true
@@ -734,8 +734,9 @@ fn aspectMenu() sit.Menu {
 }
 
 fn addRatio(menu sit.Menu, label String, name String) void {
-    const item = sit.NewMenuItem(.Some(label), .None)
-    item.SetActionAndTargetValue(.Some("trim.ratio"), .Some(gvariant.String(name)))
+    const wording = text.Copy(label)
+    const item = sit.NewMenuItem(.Some($wording), .None)
+    item.SetActionAndTargetValue(.Some("trim.ratio"), .Some(gvariant.String(text.Copy(name))))
     menu.AppendItem(item)
 }
 
@@ -787,7 +788,7 @@ fn newViewerStrip() viewerStrip {
     const frame = bar.AddGroup()
     const crop = bar.AddIconToggle("singularity-markup-crop-symbolic", i18n.Tr("Crop (C)"), .Some(frame))
     const aspect = bar.AddIconMenu("videos-aspect-ratio-symbolic", i18n.Tr("Crop Ratio"), aspectMenu(), .Some(frame))
-    aspect.SetDirection(.Up)
+    aspect.MenuButtonSetDirection(.Up)
     const left = bar.AddIconButton("object-rotate-left-symbolic", i18n.Tr("Rotate Left"), .Some(frame))
     const right = bar.AddIconButton("object-rotate-right-symbolic", i18n.Tr("Rotate Right"), .Some(frame))
     viewerStrip {
@@ -839,14 +840,15 @@ fn NewTrimView() TrimView {
     const viewer = newViewerStrip()
     const clips = newClipStrip()
     const edits = trim.NewEditList()
+    const timeline = NewTrimTimeline(edits)
     const page = TrimView {
         Root = root
-        Edits = edits
+        Edits = $edits
         LoadFailed = cells.NewSignal<String>()
         Probed = cells.NewSignal0()
         player = NewGstPlayer()
         canvas = NewTrimCanvas()
-        timeline = NewTrimTimeline(edits)
+        timeline = $timeline
         parts = trimParts {
             ClipLabel = clips.Clip Timecode = viewer.Timecode FrameLabel = viewer.Frame LengthLabel = clips.Length
             PlayButton = viewer.Play CropButton = viewer.Crop CutButton = viewer.Cut MarkInButton = viewer.MarkIn
@@ -899,8 +901,7 @@ fn connectTrimTools(page TrimView, viewer viewerStrip, clips clipStrip) void {
     const ratio = sit.NewSimpleAction("ratio", .Some("s"))
     const chosen = page.Clone()
     discard ratio.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen) {
-        const name = value else { return }
-        chosen.SetRatio(name.Text())
+        cells.Look<gvariant.Variant>(value, fn(name gvariant.Variant) void capture(chosen) { chosen.SetRatio(name.Text()) })
     })
     group.AddAction(ratio)
     page.Root.InsertActionGroup("trim", group)

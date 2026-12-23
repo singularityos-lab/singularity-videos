@@ -110,7 +110,7 @@ struct VideosMpris {
                 requests.Emit(.SeekTo(target.Position * 1000))
                 self.Seeked(target.Position * 1000)
             }
-            OpenUri(uri): requests.Emit(.OpenUri(uri))
+            OpenUri(uri): requests.Emit(.OpenUri(text.Copy(uri)))
             _: {}
         }
     }
@@ -130,15 +130,15 @@ struct VideosMpris {
         if !running return
         const status = self.read()
         const shown = playbackStatus(status)
-        const uri = if status.Loaded { status.Uri } else { "" }
+        const uri = if status.Loaded { text.Copy(status.Uri) } else { "" }
         const duration = status.Duration
         const changes = cells.Change<mprisState, [2]bool>(self.state, fn(&state mprisState) [2]bool capture(shown, uri, duration) {
             const other = !text.Equal(state.lastStatus, shown)
-            const media = !text.Equal(state.lastUri, uri) || state.lastDuration != duration
-            state.lastStatus = shown
-            state.lastUri = uri
+            const replaced = !text.Equal(state.lastUri, uri) || state.lastDuration != duration
+            state.lastStatus = text.Copy(shown)
+            state.lastUri = text.Copy(uri)
             state.lastDuration = duration
-            [other, media]
+            [other, replaced]
         })
         var names = texts.NewList()
         if changes[0] {
@@ -188,7 +188,8 @@ fn textHash(value String) u32 {
         const signed = if byte > 127 { byte + 4294967040 } else { byte }
         hash = (hash * 33 + signed) & 4294967295
     }
-    u32.From(hash) else { 0 }
+    const short = u32.From(hash) else { 0 }
+    short
 }
 
 fn mprisMetadata(status MprisStatus) sinty.Variant {
@@ -198,7 +199,7 @@ fn mprisMetadata(status MprisStatus) sinty.Variant {
         return fields.End()
     }
     fields.AddEntry("mpris:trackid", sinty.VariantObjectPath("/dev/sinty/videos/Track/" + format.U32(textHash(status.Uri))))
-    const title = if text.ByteLen(status.Title) > 0 { status.Title } else { withoutExtension(uriBasename(status.Uri)) }
+    const title = if text.ByteLen(status.Title) > 0 { text.Copy(status.Title) } else { withoutExtension(uriBasename(status.Uri)) }
     fields.AddEntry("xesam:title", sinty.VariantText(title))
     fields.AddEntry("xesam:url", sinty.VariantText(status.Uri))
     if status.Duration > 0 { fields.AddEntry("mpris:length", sinty.VariantInt64(status.Duration / 1000)) }

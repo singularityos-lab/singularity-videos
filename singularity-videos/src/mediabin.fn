@@ -15,7 +15,7 @@ fn BinHome() String { "home" }
 
 /// What a person asks for in the sidebar.
 enum BinEvent {
-    Navigate(id String, title String)
+    Navigate(id String)
     SearchSubmitted(query String)
     SearchCleared
     SearchTyped(query String)
@@ -55,10 +55,9 @@ struct MediaBin {
         const row = sinty.NewSidebarRow(icon, title)
         const bin = self.Clone()
         const target = text.Copy(id)
-        const name = text.Copy(title)
-        discard row.Button.OnClicked(fn() void capture($bin, $target, $name) {
+        discard row.Button.OnClicked(fn() void capture($bin, $target) {
             bin.SetActive(target)
-            bin.Events.Emit(.Navigate(id = text.Copy(target), title = text.Copy(name)))
+            bin.Events.Emit(.Navigate(id = text.Copy(target)))
         })
         self.state.Edit(fn(&state binState) void capture(id, row) { state.rows.Push(binRow { id = text.Copy(id) row = row }) })
         parent.Append(row.Button)
@@ -70,7 +69,7 @@ struct MediaBin {
 
     fn indexOf(self, id String) i32 {
         var found = -1
-        self.rows().Each(fn(index i32, entry binRow) void capture(&found, id) { if entry.id == id { found = index } })
+        self.rows().Each(fn(index i32, entry binRow) void capture(&found, id) { if text.Equal(entry.id, id) { found = index } })
         found
     }
 
@@ -79,7 +78,7 @@ struct MediaBin {
         self.state.Edit(fn(&state binState) void capture(id) { state.active = text.Copy(id) })
         self.rows().Each(fn(index i32, entry binRow) void capture(id) {
             discard index
-            entry.row.SetActive(entry.id == id)
+            entry.row.SetActive(text.Equal(entry.id, id))
         })
     }
 

@@ -229,7 +229,7 @@ struct VideoLibrary {
         call.SetHeader("User-Agent", self.Host.UserAgent())
         sinty.SendHttp($call, fn(answer Result<sinty.HttpAnswer, String>) void capture($library, $address) {
             const kind = match answer {
-                Ok(found): plainContentType(found.Header("Content-Type") else { "" })
+                Ok(found): contentTypeOf(found)
                 Err(_): ""
             }
             const media = text.StartsWith(kind, "video/") || text.StartsWith(kind, "audio/") || text.Contains(kind, "mpegurl") || kind == "application/dash+xml"
@@ -312,11 +312,12 @@ struct VideoLibrary {
                 while index < names.Len() {
                     const name = names.At(index)
                     headers.Append(text.Copy(name))
-                    headers.Append(playback.GetHeader(name) else { "" })
+                    const value = playback.GetHeader(name) else { "" }
+                    headers.Append($value)
                     index += 1
                 }
                 const start = if playback.StartMs > 0 { playback.StartMs * 1000000 } else { -1 }
-                self.Events.Emit(.PlayStream(PlayOrder { Uri = text.Copy(playback.Uri) Headers = headers Item = .Some(item.Clone()) Start = start }))
+                self.Events.Emit(.PlayStream(PlayOrder { Uri = text.Copy(playback.Uri) Headers = $headers Item = .Some(item.Clone()) Start = start }))
             }
             Embed: self.startEmbed(item, playback)
             External: self.OpenUri(if playback.Uri != "" { playback.Uri + "" } else { item.ExternalUrl + "" })
@@ -420,10 +421,7 @@ struct VideoLibrary {
 
     fn onBin(self, event BinEvent) void {
         match event {
-            Navigate(id, title): {
-                discard title
-                self.Navigate(id)
-            }
+            Navigate(id): self.Navigate(id)
             SearchSubmitted(query): self.Search(query)
             SearchCleared: {
                 self.cancelTyping()
@@ -498,7 +496,9 @@ fn looksLikeMedia(uri String) bool {
     IsVideoName(path, "") || text.EndsWith(lower, ".mp3") || text.EndsWith(lower, ".ogg") || text.EndsWith(lower, ".flac")
 }
 
-fn plainContentType(header String) String {
+/// The media type of an answer without its parameters.
+fn contentTypeOf(answer sinty.HttpAnswer) String {
+    const header = answer.Header("Content-Type") else { return "" }
     texts.TrimSpace(texts.Split(header, 59).At(0))
 }
 
