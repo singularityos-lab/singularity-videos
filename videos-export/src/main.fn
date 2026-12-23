@@ -1,0 +1,238 @@
+package main
+
+import sinty.i18n as i18n
+import sinty.numeric as num
+import sit.gio as gio
+import std.format
+import std.io
+import std.text
+import texts
+import trim
+
+struct exportOptions {
+    output String
+    format String
+    quality String
+    backend String
+    rotation i32
+    crop String
+    aspect String
+    clips texts.List
+}
+
+fn complain(message String) void {
+    match io.WriteStderrText(message + "\n") {
+        Ok: {}
+        Err(_): {}
+    }
+}
+
+fn wholeNanoseconds(value String) i64 {
+    const seconds = num.ParseReal(texts.Trim(value)) else { return 0 }
+    const whole = i64.From(num.Round(seconds * 1000000000.0)) else { return 0 }
+    whole
+}
+
+/// Reads IN-OUT in seconds.
+fn parseRange(value String) Option<trim.TimeRange> {
+    const parts = texts.Split(value, 45)
+    if parts.Len() != 2 return .None
+    const start = wholeNanoseconds(parts.At(0))
+    const end = wholeNanoseconds(parts.At(1))
+    if end <= start return .None
+    .Some(trim.NewTimeRange(start, end))
+}
+
+fn argumentUri(path String) String {
+    if text.Contains(path, "://") return text.Copy(path)
+    if gio.PathIsAbsolute(path) return gio.LocalFileUri(path)
+    const folder = gio.GetenvValue("PWD") else { "" }
+    gio.LocalFileUri(gio.BuildFilename(folder, path))
+}
+
+/// Reads PATH, an optional @IN-OUT and any number of #CUTSTART-CUTEND.
+fn loadClip(value String) Result<trim.EditClip, String> {
+    const pieces = texts.Split(value, 35)
+    var path = pieces.At(0)
+    var kept = ""
+    const marks = texts.Split(path, 64)
+    if marks.Len() > 1 {
+        kept = marks.At(marks.Len() - 1)
+        path = texts.Slice(path, 0, text.ByteLen(path) - text.ByteLen(kept) - 1)
+    }
+    const clip = trim.ProbeClipNow(argumentUri(path)) else problem { return .Err(problem) }
+    if marks.Len() > 1 {
+        const range = parseRange(kept) else { return .Err("invalid trim range " + kept) }
+        clip.SetTrim(range.Start, range.End)
+    }
+    var at = 1
+    while at < pieces.Len() {
+        const range = parseRange(pieces.At(at)) else { return .Err("invalid cut range " + pieces.At(at)) }
+        clip.AddCut(range.Start, range.End)
+        at += 1
+    }
+    .Ok(clip)
+}
+
+fn usage() String {
+    "usage: videos-export --out FILE [--format mp4|webm] [--quality high|medium|small] [--backend pipeline|ges] [--rotate DEG] [--crop L,T,R,B] [--aspect W:H] CLIP[@IN-OUT][#CUTSTART-CUTEND]..."
+}
+
+fn realAt(parts texts.List, index i32) f64 {
+    const value = num.ParseReal(texts.Trim(parts.At(index))) else { return 0.0 }
+    value
+}
+
+fn applyFrame(edits trim.EditList, options exportOptions) void {
+    edits.SetRotation(options.rotation)
+    if text.ByteLen(options.aspect) > 0 {
+        const sides = texts.Split(options.aspect, 58)
+        if sides.Len() != 2 return
+        const source = edits.SourceSize()
+        const turned = trim.RotatedSize(source.Width, source.Height, edits.Rotation())
+        edits.SetCrop(trim.CropWithAspect(realAt(sides, 0) / realAt(sides, 1), turned.Width, turned.Height))
+        return
+    }
+    if text.ByteLen(options.crop) == 0 return
+    const sides = texts.Split(options.crop, 44)
+    if sides.Len() == 4 { edits.SetCrop(trim.NewCropBox(realAt(sides, 0), realAt(sides, 1), realAt(sides, 2), realAt(sides, 3))) }
+}
+
+task export($plan trim.ExportPlan, $progress trim.ExportProgress, $finished trim.ExportProgress) trim.ExportResult {
+    const result = trim.RunExport(plan, progress)
+    finished.Cancel()
+    result
+}
+
+fn run(options exportOptions) i32 {
+    const chosenFormat = trim.ParseExportFormat(options.format)
+    const chosenQuality = trim.ParseExportQuality(options.quality)
+    const kind = chosenFormat else {
+        complain("missing or invalid arguments, see --help")
+        return 2
+    }
+    const quality = chosenQuality else {
+        complain("missing or invalid arguments, see --help")
+        return 2
+    }
+    if text.ByteLen(options.output) == 0 || options.clips.Len() == 0 {
+        complain("missing or invalid arguments, see --help")
+        return 2
+    }
+    if !trim.EncodersAvailable(kind) {
+        complain("encoders for " + options.format + " are not available")
+        return 77
+    }
+    const edits = trim.NewEditList()
+    var at = 0
+    while at < options.clips.Len() {
+        const clip = loadClip(options.clips.At(at)) else problem {
+            complain(options.clips.At(at) + ": " + problem)
+            return 1
+        }
+        edits.Add(clip)
+        at += 1
+    }
+    applyFrame(edits, options)
+    const preset = trim.NewExportPreset(quality)
+    const size = edits.OutputSize(preset)
+    const backend = trim.ChooseExportBackend(options.backend)
+    print("backend=" + backend.Id() + " segments=" + format.I32(edits.Segments().Len()) + " expected_duration_ms=" + format.I64(edits.OutputDuration() / 1000000) + " width=" + format.I32(size.Width) + " height=" + format.I32(size.Height))
+    const progress = trim.NewExportProgress()
+    const finished = trim.NewExportProgress()
+    const running = spawn export(trim.NewExportPlan(edits, kind, preset, options.output, backend), progress.Clone(), finished.Clone())
+    const limit = gio.GetenvValue("VIDEOS_EXPORT_CANCEL_AFTER_MS") else { "" }
+    const patience = num.ParseReal(limit) else { -1.0 }
+    var waited = 0.0
+    var shown = -1.0
+    while !finished.Cancelled() {
+        trim.WaitProgressTick()
+        waited += 100.0
+        const share = num.Min(progress.Fraction(), 0.99)
+        if share - shown >= 0.1 {
+            shown = share
+            print("progress=" + num.Fixed(share, 2))
+        }
+        if patience >= 0.0 && waited >= patience && !progress.Cancelled() {
+            print("cancelling")
+            progress.Cancel()
+        }
+    }
+    const result = $running.wait()
+    if result.Complete {
+        print("progress=1.00")
+        print("done=" + options.output)
+        return 0
+    }
+    complain("failed: " + if text.ByteLen(result.Problem) > 0 { result.Problem + "" } else { "cancelled" })
+    1
+}
+
+fn wholeDegrees(value String) i32 {
+    const degrees = num.ParseReal(texts.Trim(value)) else { return 0 }
+    num.Int(degrees)
+}
+
+fn main(args [String]) i32 {
+    i18n.SetLocale("singularity-videos", i18n.ProgramLocaleDirectory())
+    var words = texts.NewList()
+    for word in args { words.Append(text.Copy(word)) }
+    var options = exportOptions { output = "" format = "mp4" quality = "medium" backend = "" rotation = 0 crop = "" aspect = "" clips = texts.NewList() }
+    var at = 1
+    while at < words.Len() {
+        const word = words.At(at)
+        at += 1
+        if word == "--list-backends" {
+            print(texts.Join(trim.ExportBackends(), " "))
+            return 0
+        }
+        if word == "--help" {
+            print(usage())
+            return 0
+        }
+        if !text.StartsWith(word, "--") {
+            options.clips.Append($word)
+            continue
+        }
+        const value = if at < words.Len() { words.At(at) } else { "" }
+        const known = at < words.Len() && takeOption(&options, word, value)
+        if !known {
+            print(usage())
+            return 2
+        }
+        at += 1
+    }
+    run(options)
+}
+
+fn takeOption(&options exportOptions, name String, value String) bool {
+    if name == "--out" {
+        options.output = text.Copy(value)
+        return true
+    }
+    if name == "--format" {
+        options.format = text.Copy(value)
+        return true
+    }
+    if name == "--quality" {
+        options.quality = text.Copy(value)
+        return true
+    }
+    if name == "--backend" {
+        options.backend = text.Copy(value)
+        return true
+    }
+    if name == "--rotate" {
+        options.rotation = wholeDegrees(value) / 90
+        return true
+    }
+    if name == "--crop" {
+        options.crop = text.Copy(value)
+        return true
+    }
+    if name == "--aspect" {
+        options.aspect = text.Copy(value)
+        return true
+    }
+    false
+}

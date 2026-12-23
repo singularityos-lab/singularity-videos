@@ -1,0 +1,379 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.collections as collections
+import sinty.i18n as i18n
+import sinty.media as media
+import sinty.numeric as num
+import sit
+import std.format
+import std.text
+import texts
+
+/// What the player tells its window.
+enum PlayerEvent {
+    /// The pipeline failed, with the reason.
+    Failed(String)
+    /// The stream is ready and its tracks are known.
+    TracksChanged
+    /// The stream reached its end.
+    Finished
+}
+
+struct playerState {
+    rate f64
+    headers Option<media.SourceHeaders>
+    agent String
+    busWatch Option<media.BusWatch>
+    output Option<media.VideoOutput>
+}
+
+/// Plays one file or stream through a playbin whose frames land in a paintable.
+///
+/// Holds the pipeline state, the seeks and the tracks; the window that owns it drives the position timer.
+struct GstPlayer {
+    Events cells.Signal<PlayerEvent>
+    playbin Option<media.Element>
+    paintable Option<sit.LivePaintable>
+    state cells.Cell<playerState>
+
+    fn Clone(self) GstPlayer {
+        const element = cells.Peek<media.Element, Option<media.Element>>(self.playbin, .None, fn(found media.Element) Option<media.Element> { .Some(found.Share()) })
+        GstPlayer { Events = self.Events.Clone() playbin = element paintable = self.paintable state = self.state.Clone() }
+    }
+
+    /// The picture of the player, or nothing when frames cannot be shown.
+    fn Paintable(self) Option<sit.LivePaintable> {
+        self.paintable
+    }
+
+    /// False when the playbin could not be created.
+    fn Valid(self) bool {
+        self.playbin.IsSome()
+    }
+
+    /// Sends headers, names and values alternating, with the requests of the next stream.
+    fn SetHttpHeaders(self, pairs texts.List) void {
+        const element = self.playbin else { return }
+        self.state.Edit(fn(&state playerState) void capture(element, pairs) {
+            var headers = media.NewSourceHeaders(element)
+            headers.Set(pairs)
+            state.headers = .Some(headers)
+        })
+    }
+
+    fn load(self, uri String, target media.ElementState, name String) void {
+        const element = self.playbin else { return }
+        discard element.SetState(.Null)
+        self.state.Edit(fn(&state playerState) void { state.rate = 1.0 })
+        discard element.SetText("uri", uri)
+        if !element.SetState(target) { sit.Warning("videos", "GstPlayer: failed to transition to " + name) }
+    }
+
+    /// Opens an address and starts playing it.
+    fn Open(self, uri String) void {
+        self.load(uri, .Playing, "PLAYING")
+    }
+
+    fn OpenPaused(self, uri String) void {
+        self.load(uri, .Paused, "PAUSED")
+    }
+
+    fn setState(self, target media.ElementState) void {
+        const element = self.playbin else { return }
+        discard element.SetState(target)
+    }
+
+    fn Close(self) void {
+        self.setState(.Null)
+    }
+
+    fn Play(self) void {
+        self.setState(.Playing)
+    }
+
+    fn Pause(self) void {
+        self.setState(.Paused)
+    }
+
+    fn Volume(self) f64 {
+        const element = self.playbin else { return 1.0 }
+        element.Real("volume", 1.0)
+    }
+
+    fn SetVolume(self, volume f64) void {
+        const element = self.playbin else { return }
+        discard element.SetReal("volume", num.Clamp(volume, 0.0, 1.0))
+    }
+
+    fn Muted(self) bool {
+        const element = self.playbin else { return false }
+        element.Flag("mute")
+    }
+
+    fn SetMuted(self, muted bool) void {
+        const element = self.playbin else { return }
+        discard element.SetFlag("mute", muted)
+    }
+
+    fn State(self) media.ElementState {
+        const element = self.playbin else { return .Null }
+        element.State()
+    }
+
+    fn Playing(self) bool {
+        match self.State() {
+            Playing: true
+            _: false
+        }
+    }
+
+    /// Seeks to a position given as a percentage, from 0 to 100, of the duration.
+    fn SeekTo(self, percent f64) void {
+        const duration = self.Duration()
+        if duration > 0 { self.seek(num.LongOfReal(percent / 100.0 * sinty.FloatOf(duration)), true) }
+    }
+
+    /// Seeks by a relative offset, inside the bounds of the stream.
+    fn Skip(self, offset i64) void {
+        if !self.Valid() return
+        const duration = self.Duration()
+        var target = self.Position() + offset
+        if offset > 0 && duration > 0 && target > duration { target = duration }
+        if offset < 0 && target < 0 { target = 0 }
+        self.seek(target, true)
+    }
+
+    /// Seeks to an absolute position.
+    ///
+    /// A fast seek lands on the nearest key frame, which suits live scrubbing; otherwise the seek is frame accurate.
+    fn SeekTimeFast(self, position i64, fast bool) void {
+        self.seek(if position > 0 { position } else { 0 }, !fast)
+    }
+
+    fn SeekTime(self, position i64) void {
+        self.SeekTimeFast(position, false)
+    }
+
+    /// Playback speed, where 1.0 is normal speed.
+    fn Rate(self) f64 {
+        cells.Read<playerState, f64>(self.state, fn(state playerState) f64 { state.rate })
+    }
+
+    fn SetRate(self, rate f64) void {
+        const wanted = num.Clamp(rate, 0.25, 4.0)
+        if wanted == self.Rate() return
+        self.state.Edit(fn(&state playerState) void capture(wanted) { state.rate = wanted })
+        const element = self.playbin else { return }
+        const position = element.Position() else { return }
+        self.seek(position, true)
+    }
+
+    /// Fraction of the stream buffered from the start, or -1 when the pipeline does not report it.
+    fn BufferedFraction(self) f64 {
+        const element = self.playbin else { return -1.0 }
+        element.Buffered()
+    }
+
+    /// Readable names of the audio tracks.
+    fn AudioTracks(self) texts.List {
+        self.trackNames("n-audio", "get-audio-tags")
+    }
+
+    /// Readable names of the subtitle tracks.
+    fn SubtitleTracks(self) texts.List {
+        self.trackNames("n-text", "get-text-tags")
+    }
+
+    /// Index of the playing audio track.
+    fn CurrentAudio(self) i32 {
+        const element = self.playbin else { return 0 }
+        num.IntOf(element.Whole("current-audio", 0))
+    }
+
+    fn SetCurrentAudio(self, index i32) void {
+        const element = self.playbin else { return }
+        discard element.SetWhole("current-audio", i64.From(index))
+    }
+
+    /// Index of the shown subtitle track, or -1 when subtitles are off.
+    fn CurrentSubtitle(self) i32 {
+        const element = self.playbin else { return -1 }
+        if element.Whole("flags", 0) / subtitleFlag() % 2 == 0 return -1
+        num.IntOf(element.Whole("current-text", -1))
+    }
+
+    fn SetCurrentSubtitle(self, index i32) void {
+        const element = self.playbin else { return }
+        const flags = element.Whole("flags", 0)
+        const shown = flags / subtitleFlag() % 2 == 1
+        if index < 0 {
+            if shown { discard element.SetWhole("flags", flags - subtitleFlag()) }
+            return
+        }
+        if !shown { discard element.SetWhole("flags", flags + subtitleFlag()) }
+        discard element.SetWhole("current-text", i64.From(index))
+    }
+
+    fn trackNames(self, countProperty String, tagsSignal String) texts.List {
+        var names = texts.NewList()
+        const element = self.playbin else { return names }
+        const count = num.IntOf(element.Whole(countProperty, 0))
+        var index = 0
+        while index < count {
+            names.Append(trackName(element.TrackTags(tagsSignal, index), index))
+            index += 1
+        }
+        names
+    }
+
+    fn seek(self, position i64, accurate bool) void {
+        const element = self.playbin else { return }
+        const flags = if accurate { media.SeekFlush() + media.SeekAccurate() } else { media.SeekFlush() + media.SeekKeyUnit() + media.SeekSnapNearest() }
+        discard element.Seek(self.Rate(), flags, position, -1)
+    }
+
+    /// The playback position as a percentage, from 0 to 100, or 0 when unknown.
+    fn PositionPercent(self) f64 {
+        const duration = self.Duration()
+        if duration <= 0 return 0.0
+        sinty.FloatOf(self.Position()) / sinty.FloatOf(duration) * 100.0
+    }
+
+    /// The playback position in nanoseconds, or 0 when unknown.
+    fn Position(self) i64 {
+        const element = self.playbin else { return 0 }
+        const position = element.Position() else { return 0 }
+        position
+    }
+
+    /// The time of the middle of the frame on screen, which survives a seek to the same frame.
+    fn FrameTime(self) i64 {
+        const element = self.playbin else { return 0 }
+        const sample = element.SampleOf("sample") else { return self.Position() }
+        const start = sample.Pts()
+        if start == media.NoTime() return self.Position()
+        const length = sample.Duration()
+        if length == media.NoTime() return streamTime(sample, start)
+        var frame = length
+        match sample.Picture() {
+            Some(picture): {
+                if picture.RateNum > 0 {
+                    const second = u64.From(media.MediaSecond()) else { 0 }
+                    const over = u64.From(picture.RateDen) else { 1 }
+                    const under = u64.From(picture.RateNum) else { 1 }
+                    frame = second * over / under
+                }
+            }
+            None: {}
+        }
+        const end = start + length
+        streamTime(sample, if end > frame / 2 { end - frame / 2 } else { start })
+    }
+
+    /// The frame on screen as a texture; give it back with sit.ReleasePaintable.
+    fn FrameTexture(self) Option<sit.Texture> {
+        const element = self.playbin else { return .None }
+        const sample = element.SampleOf("sample") else { return .None }
+        media.SampleTexture(sample)
+    }
+
+    /// The duration in nanoseconds, or 0 when unknown.
+    fn Duration(self) i64 {
+        const element = self.playbin else { return 0 }
+        const duration = element.Duration() else { return 0 }
+        duration
+    }
+
+    fn onMessage(self, message media.Message) void {
+        match message.Kind() {
+            End: self.Events.Emit(.Finished)
+            AsyncDone: self.Events.Emit(.TracksChanged)
+            Error: self.Events.Emit(.Failed(message.Problem().Message))
+            _: {}
+        }
+    }
+
+    /// Stops the pipeline and lets go of everything it holds.
+    fn Dispose(self) void {
+        const watch = cells.Change<playerState, Option<media.BusWatch>>(self.state, fn(&state playerState) Option<media.BusWatch> {
+            replace state.busWatch with .None
+        })
+        discard watch
+        self.setState(.Null)
+        const output = cells.Change<playerState, Option<media.VideoOutput>>(self.state, fn(&state playerState) Option<media.VideoOutput> {
+            replace state.output with .None
+        })
+        discard output
+    }
+}
+
+fn subtitleFlag() i64 { 4 }
+
+fn streamTime(sample media.Sample, time u64) i64 {
+    num.LongOf(sample.StreamTime(time))
+}
+
+fn trackName(found Option<media.TagList>, index i32) String {
+    const tags = found else { return i18n.Fill1(i18n.Tr("Track %d"), format.I32(index + 1)) }
+    const title = tags.Text("title") else { "" }
+    const named = tags.Text("language-name") else { "" }
+    var language = text.Copy(named)
+    if text.ByteLen(language) == 0 {
+        const code = tags.Text("language-code") else { "" }
+        language = code
+    }
+    if text.ByteLen(title) > 0 && text.ByteLen(language) > 0 return title + " (" + languageLabel(language) + ")"
+    if text.ByteLen(title) > 0 return title
+    if text.ByteLen(language) > 0 return languageLabel(language)
+    i18n.Fill1(i18n.Tr("Track %d"), format.I32(index + 1))
+}
+
+fn languageLabel(code String) String {
+    if text.ByteLen(code) > 3 { text.Copy(code) } else { texts.Upper(code) }
+}
+
+fn NewGstPlayer() GstPlayer {
+    const events = cells.NewSignal<PlayerEvent>()
+    const empty = cells.NewCell<playerState>(playerState { rate = 1.0 headers = .None agent = "" busWatch = .None output = .None })
+    const playbin = media.NewNamedElement("playbin", "playbin") else {
+        sit.Warning("videos", "GstPlayer: could not create GStreamer playbin")
+        return GstPlayer { Events = events playbin = .None paintable = .None state = empty }
+    }
+    var paintable Option<sit.LivePaintable> = .None
+    match media.NewVideoOutput(fn(first bool) void { discard first }) {
+        Some(output): {
+            discard playbin.SetElement("video-sink", output.Sink)
+            paintable = .Some(output.Paintable)
+            var kept Option<media.VideoOutput> = .Some(output)
+            empty.Edit(fn(&state playerState) void capture(&kept) { state.output = replace kept with .None })
+        }
+        None: {
+            sit.Warning("videos", "GstPlayer: no usable video sink - video won't render")
+            match media.NewNamedElement("fakesink", "sink") {
+                Some(sink): { discard playbin.SetElement("video-sink", sink) }
+                None: {}
+            }
+            const failing = events.Clone()
+            discard sit.AddIdle(sit.PriorityDefaultIdle(), $fn() bool capture($failing) {
+                failing.Emit(.Failed("Video playback unavailable - the GStreamer videoconvert and appsink elements are missing."))
+                false
+            })
+        }
+    }
+    const player = GstPlayer { Events = events playbin = .Some(playbin) paintable = paintable state = empty }
+    const bus = player.bus() else { return player }
+    const listening = player.Clone()
+    const watch = media.WatchBus($bus, fn(message media.Message) void capture($listening) { listening.onMessage(message) })
+    var kept Option<media.BusWatch> = .Some(watch)
+    player.state.Edit(fn(&state playerState) void capture(&kept) { state.busWatch = replace kept with .None })
+    player
+}
+
+methods GstPlayer {
+    fn bus(self) Option<media.Bus> {
+        const element = self.playbin else { return .None }
+        element.Bus()
+    }
+}

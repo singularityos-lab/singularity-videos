@@ -1,0 +1,171 @@
+package trim
+
+import sinty.collections as collections
+import sinty.media as media
+import sit.gio as gio
+import std.format
+import std.text
+
+fn workFolder() String {
+    const chosen = gio.GetenvValue("VIDEOS_TEST_DIR") else { "" }
+    const folder = if text.ByteLen(chosen) > 0 { chosen } else { gio.BuildFilename(gio.GetTmpDir(), "videos-trim-test") }
+    discard gio.MkdirWithParents(folder, 493)
+    folder
+}
+
+fn render(description String, path String) bool {
+    const made = media.ParsePipeline(description) else { return false }
+    const file = made.Find("file") else { return false }
+    discard file.SetText("location", path)
+    const bus = made.Bus() else { return false }
+    discard made.SetState(.Playing)
+    var finished = false
+    while true {
+        const message = bus.PopOutcome(60 * SecondNs()) else { break }
+        if message.Name() == "async-done" { continue }
+        finished = message.Name() == "eos"
+        break
+    }
+    discard made.SetState(.Null)
+    finished
+}
+
+fn filmed(frames i32, pattern String, width i32, height i32, rate i32) String {
+    "videotestsrc num-buffers=" + format.I32(frames) + " pattern=" + pattern + " ! video/x-raw,format=I420,width=" + format.I32(width) + ",height=" + format.I32(height) + ",framerate=" + format.I32(rate) + "/1 ! x264enc ! mp4mux name=mux ! filesink name=file "
+}
+
+fn voiced(buffers i32, pitch i32) String {
+    "audiotestsrc num-buffers=" + format.I32(buffers) + " samplesperbuffer=1000 freq=" + format.I32(pitch) + " ! audio/x-raw,rate=48000,channels=2 ! voaacenc ! mux."
+}
+
+/// The three sample films, or nothing when this system cannot write them.
+fn sampleFilms() Option<collections.Vec<String>> {
+    if !EncodersAvailable(.Mp4) || !media.HasElement("x264enc") || !media.HasElement("voaacenc") || !media.HasElement("videotestsrc") return .None
+    const folder = workFolder()
+    var paths = collections.NewVec<String>()
+    paths.Push(gio.BuildFilename(folder, "a.mp4"))
+    paths.Push(gio.BuildFilename(folder, "b.mp4"))
+    paths.Push(gio.BuildFilename(folder, "c.mp4"))
+    if !gio.FileTest(collections.TextAt(paths, 2), gio.FileTestExists()) {
+        if !render(filmed(100, "smpte", 640, 360, 25) + voiced(192, 440), collections.TextAt(paths, 0)) return .None
+        if !render(filmed(90, "ball", 320, 240, 30) + voiced(144, 880), collections.TextAt(paths, 1)) return .None
+        if !render(filmed(50, "snow", 640, 360, 25), collections.TextAt(paths, 2)) return .None
+    }
+    .Some(paths)
+}
+
+fn probed(path String) EditClip {
+    const uri = gio.LocalFileUri(path)
+    match ProbeClipNow(uri) {
+        Ok(clip): clip
+        Err(problem): {
+            panic(problem)
+        }
+    }
+}
+
+fn exported(edits EditList, format ExportFormat, quality ExportQuality, name String) String {
+    const path = gio.BuildFilename(workFolder(), name)
+    const progress = NewExportProgress()
+    const backend = gio.GetenvValue("VIDEOS_TEST_BACKEND") else { "" }
+    const plan = NewExportPlan(edits, format, NewExportPreset(quality), path, ChooseExportBackend(backend))
+    const result = RunExport(plan, progress)
+    if !result.Complete { print(result.Problem) }
+    expect(result.Complete)
+    expect(progress.Fraction() >= 0.9)
+    path
+}
+
+fn holds(path String, duration i64, video String, sound String, width i32, height i32) bool {
+    const info = media.DiscoverMedia(gio.LocalFileUri(path), 30 * SecondNs()) else problem {
+        print(problem)
+        return false
+    }
+    const picture = info.Video(0)
+    const track = info.Audio(0)
+    const apart = info.Duration() - duration
+    print(gio.PathBasename(path) + ": " + format.I64(info.Duration()) + " " + picture.Caps + " " + track.Caps)
+    apart <= millis(150) && apart >= -millis(150) && text.StartsWith(picture.Caps, video) && text.StartsWith(track.Caps, sound) && picture.Width == width && picture.Height == height
+}
+
+test "a trimmed clip exports its kept part" {
+    const films = sampleFilms() else { return }
+    const edits = NewEditList()
+    const clip = probed(collections.TextAt(films, 0))
+    expect(clip.FpsNum() == 25 && clip.Width() == 640 && clip.HasAudio())
+    clip.SetTrim(seconds(1), seconds(3))
+    edits.Add(clip)
+    expect(holds(exported(edits, .Mp4, .Medium, "trim.mp4"), seconds(2), "video/x-h264", "audio/mpeg", 640, 360))
+}
+
+test "cuts are left out of the export" {
+    const films = sampleFilms() else { return }
+    const edits = NewEditList()
+    const clip = probed(collections.TextAt(films, 0))
+    clip.AddCut(seconds(1), millis(1500))
+    clip.AddCut(millis(2500), seconds(3))
+    edits.Add(clip)
+    expect(edits.OutputDuration() == seconds(3))
+    expect(holds(exported(edits, .Mp4, .Small, "cut.mp4"), seconds(3), "video/x-h264", "audio/mpeg", 640, 360))
+}
+
+test "clips of different kinds join" {
+    const films = sampleFilms() else { return }
+    const edits = NewEditList()
+    const first = probed(collections.TextAt(films, 0))
+    first.SetTrim(0, seconds(2))
+    const silent = probed(collections.TextAt(films, 2))
+    expect(!silent.HasAudio())
+    edits.Add(first)
+    edits.Add(probed(collections.TextAt(films, 1)))
+    edits.Add(silent)
+    expect(edits.Move(2, 1))
+    expect(edits.OutputDuration() == seconds(7))
+    expect(holds(exported(edits, .Mp4, .High, "join.mp4"), seconds(7), "video/x-h264", "audio/mpeg", 640, 360))
+}
+
+test "crop and rotation change the exported frame" {
+    const films = sampleFilms() else { return }
+    const edits = NewEditList()
+    const clip = probed(collections.TextAt(films, 0))
+    clip.SetTrim(0, seconds(2))
+    edits.Add(clip)
+    edits.SetRotation(1)
+    edits.SetCrop(CropWithAspect(1.0, 360, 640))
+    expect(holds(exported(edits, .Mp4, .Medium, "croprotate.mp4"), seconds(2), "video/x-h264", "audio/mpeg", 360, 360))
+    const turned = NewEditList()
+    const short = probed(collections.TextAt(films, 0))
+    short.SetTrim(0, seconds(1))
+    turned.Add(short)
+    turned.SetRotation(1)
+    expect(holds(exported(turned, .Mp4, .Medium, "rotate.mp4"), seconds(1), "video/x-h264", "audio/mpeg", 360, 640))
+}
+
+test "WebM exports carry VP9 and Opus" {
+    const films = sampleFilms() else { return }
+    if !EncodersAvailable(.Webm) return
+    const edits = NewEditList()
+    const clip = probed(collections.TextAt(films, 0))
+    clip.SetTrim(millis(500), millis(2500))
+    edits.Add(clip)
+    expect(holds(exported(edits, .Webm, .Small, "web.webm"), seconds(2), "video/x-vp9", "audio/x-opus", 640, 360))
+}
+
+test "a cancelled export leaves no file" {
+    const films = sampleFilms() else { return }
+    const edits = NewEditList()
+    edits.Add(probed(collections.TextAt(films, 0)))
+    edits.Add(probed(collections.TextAt(films, 1)))
+    const path = gio.BuildFilename(workFolder(), "cancel.mp4")
+    const progress = NewExportProgress()
+    const running = spawn runCancelled(NewExportPlan(edits, .Mp4, NewExportPreset(.High), path, ChooseExportBackend("")), progress.Clone())
+    while progress.Fraction() <= 0.0 { pauseShortly() }
+    progress.Cancel()
+    const result = $running.wait()
+    expect(!result.Complete)
+    expect(!gio.FileTest(path, gio.FileTestExists()))
+}
+
+task runCancelled($plan ExportPlan, $progress ExportProgress) ExportResult {
+    RunExport(plan, progress)
+}

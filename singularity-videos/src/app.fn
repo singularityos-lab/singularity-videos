@@ -1,0 +1,274 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.i18n as i18n
+import sit
+import texts
+
+struct heldWindow {
+    window Option<PlayerWindow>
+    trimFiles bool
+    /// What the command line asked for besides files.
+    wanted String
+}
+
+/// The one window of the application, made when it is first needed.
+struct WindowHolder {
+    host sinty.AppHost
+    held cells.Cell<heldWindow>
+
+    fn Clone(self) WindowHolder { WindowHolder { host = self.host held = self.held.Clone() } }
+
+    fn Current(self) Option<PlayerWindow> {
+        cells.Read<heldWindow, Option<PlayerWindow>>(self.held, fn(held heldWindow) Option<PlayerWindow> {
+            cells.Peek<PlayerWindow, Option<PlayerWindow>>(held.window, .None, fn(found PlayerWindow) Option<PlayerWindow> { .Some(found.Clone()) })
+        })
+    }
+
+    /// Brings the window to the front, making it the first time.
+    fn Ensure(self) PlayerWindow {
+        const window = match self.Current() {
+            Some(found): found
+            None: self.Make()
+        }
+        window.App.Present()
+        window
+    }
+
+    fn Make(self) PlayerWindow {
+        const window = NewPlayerWindow(self.host)
+        const kept = window.Clone()
+        self.held.Edit(fn(&held heldWindow) void capture($kept) { held.window = .Some(kept) })
+        const id = window.App.Window.Id()
+        const holder = self.Clone()
+        discard window.App.Window.OnDestroy(fn() void capture($holder, id) { holder.forget(id) })
+        window
+    }
+
+    fn forget(self, id sit.WidgetId) void {
+        const current = self.Current() else { return }
+        if !sameWidget(current.App.Window.Id(), id) { return }
+        const gone = cells.Change<heldWindow, Option<PlayerWindow>>(self.held, fn(&held heldWindow) Option<PlayerWindow> { replace held.window with .None })
+        discard gone
+    }
+
+    fn askTrim(self) void { self.held.Edit(fn(&held heldWindow) void { held.trimFiles = true }) }
+
+    fn ask(self, wanted String) void { self.held.Edit(fn(&held heldWindow) void capture(wanted) { held.wanted = wanted + "" }) }
+
+    /// Shows the window and does what the command line asked for.
+    fn ShowRequested(self) PlayerWindow {
+        const window = self.Ensure()
+        const wanted = cells.Change<heldWindow, String>(self.held, fn(&held heldWindow) String { replace held.wanted with "" })
+        if wanted == "resume-last" { window.ResumeLast() }
+        if wanted == "open-video" { window.OpenFileDialog() }
+        window
+    }
+
+    /// Plays the first of the files, or puts them all on the trim page when that was asked for.
+    fn OpenFiles(self, files texts.List) void {
+        const window = self.Current() else { return }
+        if files.Len() == 0 return
+        const trimming = cells.Change<heldWindow, bool>(self.held, fn(&held heldWindow) bool {
+            const asked = held.trimFiles
+            held.trimFiles = false
+            asked
+        })
+        if trimming {
+            window.OpenTrimFiles(files)
+        } else {
+            window.OpenUri(files.At(0))
+        }
+    }
+}
+
+/// The Videos application.
+struct VideosApp implements sinty.AppState<VideosApp> {
+    holder WindowHolder
+
+    fn Startup(&self, host sinty.AppHost) void {
+        host.AddIcons("singularity-videos/icons")
+        sinty.LoadCss(videosCss())
+        host.Application.SetMenubar(videosMenubar())
+        InstallIntents(host, self.holder)
+        ExportCollab(host, self.holder)
+        discard host.AddCommand("settings", fn() void {
+            if !sinty.OpenAppSettings(videosAppId()) { sit.Warning("videos", "Failed to open settings") }
+        })
+        const opening = self.holder.Clone()
+        discard host.AddCommand("open", fn() void capture($opening) {
+            const window = opening.Current() else { return }
+            window.OpenFileDialog()
+        })
+        const resuming = self.holder.Clone()
+        discard host.AddCommand("resume-last", fn() void capture($resuming) { resuming.Ensure().ResumeLast() })
+        const choosing = self.holder.Clone()
+        discard host.AddCommand("open-video", fn() void capture($choosing) { choosing.Ensure().OpenFileDialog() })
+        setAccels(host)
+    }
+
+    fn CommandLine(&self, arguments texts.List, directory String) Option<sinty.StartupRequest> {
+        if arguments.Contains("--trim") { self.holder.askTrim() }
+        if arguments.Contains("--resume-last") {
+            self.holder.ask("resume-last")
+        } else {
+            if arguments.Contains("--open-video") { self.holder.ask("open-video") }
+        }
+        sinty.CommandLineRequest(arguments, directory)
+    }
+
+    fn BuildPlan(&self, $request sinty.StartupRequest) sinty.StartupPlan<VideosApp> {
+        if sinty.IsServiceRequest(request) return sinty.ServicePlan<VideosApp>("videos-1")
+        if !sinty.IsOpenRequest(request) {
+            return sinty.SingleTaskPlan<VideosApp>("videos-1", "window", .Shell, fn(&app VideosApp, context sinty.StartupContext) Result<void, sinty.StartupError> {
+                context.SetWindow(.Some(app.holder.ShowRequested().App.Window))
+                .Ok
+            })
+        }
+        var plan = sinty.NewStartupPlan<VideosApp>(.Structured)
+        plan.Version = "videos-1"
+        var shell = sinty.MainTask<VideosApp>("window", .Shell, fn(&app VideosApp, context sinty.StartupContext) Result<void, sinty.StartupError> {
+            context.SetWindow(.Some(app.holder.ShowRequested().App.Window))
+            .Ok
+        })
+        shell.Reaches(.ShellReady)
+        plan.Add($shell)
+        const files = request.Files()
+        var opening = sinty.MainTask<VideosApp>("open-file", .Content, fn(&app VideosApp, context sinty.StartupContext) Result<void, sinty.StartupError> capture($files) {
+            discard context
+            app.holder.OpenFiles(files)
+            .Ok
+        })
+        opening.DependsOn("window")
+        opening.Reaches(.ContentReady)
+        opening.Reaches(.Interactive)
+        plan.Add($opening)
+        plan
+    }
+
+    fn HandleRequest(&self, $request sinty.StartupRequest) void {
+        discard self.holder.ShowRequested()
+        if sinty.IsOpenRequest(request) { self.holder.OpenFiles(request.Files()) }
+    }
+
+    fn Message(&self, code u64, $item Option<sinty.EventItem>) void {
+        discard item
+        if code != ExportTrimCode() return
+        const window = self.holder.Current() else { return }
+        window.ExportTrim()
+    }
+
+    fn SaveModel(&self) sinty.Variant { emptyData() }
+
+    fn RestoreModel(&self, model sinty.Variant) Result<void, sinty.MigrationError> {
+        discard model
+        .Ok
+    }
+
+    fn WindowKind(&self, window sit.Window) String {
+        const current = self.holder.Current() else { return "" }
+        if sameWidget(current.App.Window.Id(), window.Id()) return "player"
+        ""
+    }
+
+    fn SaveWindow(&self, window sit.Window) sinty.Variant {
+        discard window
+        const current = self.holder.Current() else { return emptyData() }
+        current.SaveMigration()
+    }
+
+    fn MigrationFiles(&self) texts.List {
+        const current = self.holder.Current() else { return texts.NewList() }
+        current.MigrationFiles()
+    }
+
+    fn RebuildWindow(&self, kind String, data sinty.Variant) Option<sit.Window> {
+        if kind != "player" return .None
+        match self.holder.Current() {
+            Some(old): {
+                old.Shutdown()
+                old.App.Destroy()
+            }
+            None: {}
+        }
+        const window = self.holder.Make()
+        window.RestoreMigration(data)
+        .Some(window.App.Window)
+    }
+}
+
+fn emptyData() sinty.Variant {
+    var data = sinty.NewVariantBuilder("a{sv}")
+    data.End()
+}
+
+fn sameWidget(first sit.WidgetId, second sit.WidgetId) bool {
+    first.Slot == second.Slot && first.Generation == second.Generation
+}
+
+fn setAccels(host sinty.AppHost) void {
+    host.Application.SetAccels("app.quit", ["<Control>q"])
+    host.Application.SetAccels("app.settings", ["<Control>comma"])
+    host.Application.SetAccels("app.open", ["<Control>o"])
+    host.Application.SetAccels("win.trim", ["<Control>t"])
+    host.Application.SetAccels("win.sidebar", ["F9"])
+    host.Application.SetAccels("win.open-address", ["<Control>l"])
+    host.Application.SetAccels("win.search", ["<Control>f"])
+    host.Application.SetAccels("win.close", ["<Control>w"])
+    host.Application.SetAccels("win.fullscreen", ["F11"])
+    host.Application.SetAccels("win.play-pause", ["<Control>space"])
+    host.Application.SetAccels("win.stop", ["<Control>period"])
+    host.Application.SetAccels("win.skip-back", ["<Control><Shift>Left"])
+    host.Application.SetAccels("win.skip-forward", ["<Control><Shift>Right"])
+    host.Application.SetAccels("win.volume-up", ["<Control>Up"])
+    host.Application.SetAccels("win.volume-down", ["<Control>Down"])
+    host.Application.SetAccels("win.mute", ["<Control>m"])
+}
+
+fn videosMenubar() sit.Menu {
+    const file = sit.NewMenu()
+    file.AppendSection(.None, sinty.MenuOf([
+        sinty.NewMenuLine(i18n.Tr("Open Video…"), "app.open"),
+        sinty.NewMenuLine(i18n.Tr("Open Address…"), "win.open-address")
+    ]))
+    const sharing = sit.NewMenu()
+    sharing.Append(.Some(i18n.Tr("Share…")), .Some("win.share"))
+    if sinty.NotesAvailable() { sharing.Append(.Some(i18n.Tr("Add Moment to a Note…")), .Some("win.add-moment")) }
+    file.AppendSection(.None, sharing)
+    file.AppendSection(.None, sinty.MenuOf([
+        sinty.NewMenuLine(i18n.Tr("Close Window"), "win.close"),
+        sinty.NewMenuLine(i18n.Tr("Quit"), "app.quit")
+    ]))
+    const editing = sit.NewMenu()
+    editing.AppendSection(.None, sinty.MenuOf([sinty.NewMenuLine(i18n.Tr("Trim Video…"), "win.trim")]))
+    editing.AppendSection(.None, sinty.MenuOf([sinty.NewMenuLine(i18n.Tr("Settings"), "app.settings")]))
+    const playback = sit.NewMenu()
+    playback.AppendSection(.None, sinty.MenuOf([
+        sinty.NewMenuLine(i18n.Tr("Play or Pause"), "win.play-pause"),
+        sinty.NewMenuLine(i18n.Tr("Stop"), "win.stop")
+    ]))
+    playback.AppendSection(.None, sinty.MenuOf([
+        sinty.NewMenuLine(i18n.Tr("Skip Back 10 Seconds"), "win.skip-back"),
+        sinty.NewMenuLine(i18n.Tr("Skip Forward 10 Seconds"), "win.skip-forward")
+    ]))
+    playback.AppendSection(.None, sinty.MenuOf([
+        sinty.NewMenuLine(i18n.Tr("Volume Up"), "win.volume-up"),
+        sinty.NewMenuLine(i18n.Tr("Volume Down"), "win.volume-down"),
+        sinty.NewMenuLine(i18n.Tr("Mute"), "win.mute")
+    ]))
+    const menu = sit.NewMenu()
+    menu.AppendSubmenu(.Some(i18n.Tr("File")), file)
+    menu.AppendSubmenu(.Some(i18n.Tr("Edit")), editing)
+    menu.AppendSubmenu(.Some(i18n.Tr("View")), sinty.MenuOf([sinty.NewMenuLine(i18n.Tr("Fullscreen"), "win.fullscreen")]))
+    menu.AppendSubmenu(.Some(i18n.Tr("Playback")), playback)
+    menu
+}
+
+fn main(args [String]) i32 {
+    i18n.SetLocale("singularity-videos", i18n.ProgramLocaleDirectory())
+    sit.ThemeForceScheme(true)
+    sinty.RunApp<VideosApp>(videosAppId(), "singularity-videos", i18n.Tr("Videos"), true, args, fn(host sinty.AppHost) VideosApp {
+        VideosApp { holder = WindowHolder { host = host held = cells.NewCell<heldWindow>(heldWindow { window = .None trimFiles = false wanted = "" }) } }
+    })
+}

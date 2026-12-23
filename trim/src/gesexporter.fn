@@ -1,0 +1,168 @@
+package trim
+
+import sinty.i18n as i18n
+import sinty.media as media
+import sinty.numeric as num
+import sit.gio as gio
+import std.format
+import std.text
+import texts
+
+extern c fn gesReady() i32 as videos_ges_ready
+extern c fn gesNew(video *const u8, audio *const u8) *void as videos_ges_new
+extern c fn gesAdd(editor *void, uri *const u8, at u64, start u64, length u64, effect *const u8, place *const i32) i32 as videos_ges_add
+extern c fn gesStart(editor *void, uri *const u8, container *const u8, video *const *const u8, audio *const *const u8) i32 as videos_ges_start
+extern c fn gesWait(editor *void, limit u64) i32 as videos_ges_wait
+extern c fn gesPosition(editor *void) i64 as videos_ges_position
+extern c fn gesProblem(editor *void) *const u8 as videos_ges_problem
+extern c fn gesFree(editor *void) void as videos_ges_free
+
+/// Whether GStreamer Editing Services is installed with the elements a render needs.
+fn gesUsable() bool {
+    // SAFETY: binding the library has no preconditions and runs once.
+    unsafe {
+        if gesReady() == 0 return false
+    }
+    media.HasElement("nlecomposition") && media.HasElement("encodebin")
+}
+
+struct gesEditor {
+    handle *void
+
+    fn problem(self) String {
+        // SAFETY: the text belongs to the live editor and is copied at once.
+        unsafe { return texts.TextFromPointer(gesProblem(self.handle)) }
+    }
+
+    fn add(self, plan ExportPlan, piece plannedPart) Result<void, String> {
+        const effect = effectDescription(plan, piece.clip)
+        const place = fittedPlace(plan, piece.clip)
+        const uri = texts.NewCText(piece.clip.uri)
+        const native = texts.NewCText(effect)
+        var numbers = place
+        var added = 0
+        // SAFETY: the editor is live and the texts and numbers outlive the call.
+        unsafe {
+            const where = if piece.clip.hasVideo && place[0] > 0 { pointerCast<*const i32>(addressOf(numbers[0])) } else { null<*const i32>() }
+            added = gesAdd(self.handle, uri.Pointer(), clock(piece.offset), clock(piece.start), clock(piece.length()), native.Pointer(), where)
+        }
+        if added == 1 return .Err(self.problem())
+        if added == 2 return .Err(i18n.Tr("Couldn't add a clip to the timeline."))
+        .Ok
+    }
+
+    fn start(self, plan ExportPlan) Result<void, String> {
+        const uri = texts.NewCText(gio.LocalFileUri(plan.path))
+        const webm = plan.format.IsWebm()
+        const container = texts.NewCText(if webm { "video/webm" } else { "video/quicktime,variant=iso" })
+        const videoFormat = texts.NewCText(if webm { "video/x-vp9" } else { "video/x-h264" })
+        const videoLimits = texts.NewCText("video/x-raw,width=" + format.I32(plan.width) + ",height=" + format.I32(plan.height) + ",framerate=" + format.I32(plan.rate.Num) + "/" + format.I32(plan.rate.Den))
+        const videoPreset = texts.NewCText(plan.encoders.Video)
+        const videoProperties = texts.NewCText(videoElementProperties(plan))
+        const soundFormat = texts.NewCText(if webm { "audio/x-opus" } else { "audio/mpeg,mpegversion=4" })
+        const soundLimits = texts.NewCText("audio/x-raw,channels=2,rate=48000")
+        const soundPreset = texts.NewCText(plan.encoders.Audio)
+        const soundProperties = texts.NewCText("element-properties, bitrate=" + format.I32(plan.preset.audioFor(plan.format) * 1000))
+        var started = 0
+        // SAFETY: the editor is live and every text and array outlives the call.
+        unsafe {
+            var video [4]*const u8 = [videoFormat.Pointer(), videoLimits.Pointer(), videoPreset.Pointer(), videoProperties.Pointer()]
+            var sound [4]*const u8 = [soundFormat.Pointer(), soundLimits.Pointer(), soundPreset.Pointer(), soundProperties.Pointer()]
+            started = gesStart(self.handle, uri.Pointer(), container.Pointer(), pointerCast<*const *const u8>(addressOf(video[0])), pointerCast<*const *const u8>(addressOf(sound[0])))
+        }
+        if started == 1 return .Err(i18n.Tr("Couldn't prepare the export."))
+        if started == 2 return .Err(i18n.Tr("Export failed to start."))
+        .Ok
+    }
+
+    fn wait(self) i32 {
+        // SAFETY: the editor is live and rendering.
+        unsafe { return gesWait(self.handle, 100000000) }
+    }
+
+    fn position(self) i64 {
+        // SAFETY: the editor is live.
+        unsafe { return gesPosition(self.handle) }
+    }
+
+    fn drop(&self) void {
+        // SAFETY: the editor came from gesNew and is freed once here.
+        unsafe { gesFree(self.handle) }
+    }
+}
+
+fn effectDescription(plan ExportPlan, clip plannedClip) String {
+    var parts = texts.NewList()
+    if plan.rotation != 0 { parts.Append("videoflip method=" + FlipMethod(plan.rotation)) }
+    if !plan.crop.IsIdentity() && clip.hasVideo {
+        const turned = RotatedSize(clip.pixelWidth, clip.height, plan.rotation)
+        const cut = plan.crop.Pixels(turned.Width, turned.Height)
+        parts.Append("videocrop left=" + format.I32(cut.Left) + " top=" + format.I32(cut.Top) + " right=" + format.I32(cut.Right) + " bottom=" + format.I32(cut.Bottom))
+    }
+    texts.Join(parts, " ! ")
+}
+
+/// The width, height, left and top of a clip fitted in the output; all zero when it has no picture.
+fn fittedPlace(plan ExportPlan, clip plannedClip) [4]i32 {
+    if !clip.hasVideo return [0, 0, 0, 0]
+    const cut = CroppedSize(clip.pixelWidth, clip.height, plan.rotation, plan.crop)
+    if cut.Width <= 0 || cut.Height <= 0 return [0, 0, 0, 0]
+    const scale = num.Min(f64.From(plan.width) / f64.From(cut.Width), f64.From(plan.height) / f64.From(cut.Height))
+    const width = num.MinInt(plan.width, num.RoundInt(f64.From(cut.Width) * scale))
+    const height = num.MinInt(plan.height, num.RoundInt(f64.From(cut.Height) * scale))
+    [width, height, (plan.width - width) / 2, (plan.height - height) / 2]
+}
+
+fn videoElementProperties(plan ExportPlan) String {
+    const kbps = plan.preset.VideoKbps(plan.format, plan.width, plan.height)
+    const gop = format.I32(num.MaxInt(1, plan.rate.Num / num.MaxInt(1, plan.rate.Den) * 2))
+    const name = plan.encoders.Video + ""
+    if name == "x264enc" return "element-properties, bitrate=(uint)" + format.I32(kbps) + ", key-int-max=(uint)" + gop
+    if name == "openh264enc" return "element-properties, bitrate=(uint)" + format.I32(kbps * 1000) + ", gop-size=(uint)" + gop
+    if name == "vp9enc" return "element-properties, target-bitrate=" + format.I32(kbps * 1000) + ", deadline=(int64)1, cpu-used=" + format.I32(plan.preset.Vp9CpuUsed()) + ", keyframe-max-dist=" + gop
+    ""
+}
+
+/// Puts the parts on one timeline and renders it.
+fn runGesExport(plan ExportPlan, progress ExportProgress) ExportResult {
+    if plan.parts.Len() == 0 || plan.Total <= 0 return exportFailed(i18n.Tr("Nothing left to export."))
+    if !plan.encoders.Complete() return exportFailed(i18n.Fill1(i18n.Tr("%s encoders not installed."), plan.format.Label()))
+    const videoCaps = texts.NewCText("video/x-raw,width=" + format.I32(plan.width) + ",height=" + format.I32(plan.height) + ",framerate=" + format.I32(plan.rate.Num) + "/" + format.I32(plan.rate.Den) + ",pixel-aspect-ratio=1/1")
+    const soundCaps = texts.NewCText("audio/x-raw,rate=48000,channels=2")
+    // SAFETY: the texts outlive the call; the editor frees the handle.
+    unsafe {
+        const handle = gesNew(videoCaps.Pointer(), soundCaps.Pointer())
+        if isNull(handle) return exportFailed(i18n.Tr("Couldn't prepare the export."))
+        return renderTimeline(gesEditor { handle = handle }, plan, progress)
+    }
+}
+
+fn renderTimeline(editor gesEditor, plan ExportPlan, progress ExportProgress) ExportResult {
+    var problem Option<String> = .None
+    var at = 0
+    while at < plan.parts.Len() && !problem.IsSome() {
+        plan.parts.Visit(at, fn(piece plannedPart) void capture(plan, editor, &problem) {
+            match editor.add(plan, piece) {
+                Ok: {}
+                Err(found): { problem = .Some(text.Copy(found)) }
+            }
+        })
+        at += 1
+    }
+    match problem {
+        Some(found): { return exportFailed(found) }
+        None: {}
+    }
+    match editor.start(plan) {
+        Ok: {}
+        Err(found): { return exportFailed(found) }
+    }
+    while !progress.Cancelled() {
+        const outcome = editor.wait()
+        if outcome == 1 return ExportResult { Complete = true Problem = "" }
+        if outcome == 2 return exportFailed(editor.problem())
+        const position = editor.position()
+        if position >= 0 { progress.reach(position, plan.Total) }
+    }
+    exportFailed("")
+}

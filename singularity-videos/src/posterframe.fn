@@ -1,0 +1,62 @@
+package main
+
+import sinty.cells
+import sinty.numeric as num
+import sit
+
+fn posterWidth() i32 { 224 }
+
+fn posterHeight() i32 { 126 }
+
+/// A fixed size picture that fills its box, cut where it does not fit.
+struct PosterFrame {
+    Widget sit.CustomWidget
+    shown cells.Cell<Option<sit.Paintable>>
+
+    fn Clone(self) PosterFrame {
+        PosterFrame { Widget = self.Widget shown = self.shown.Clone() }
+    }
+
+    fn SetPaintable(self, paintable sit.IsPaintable) void {
+        const kept = paintable.AsPaintable()
+        self.shown.Edit(fn(&slot Option<sit.Paintable>) void capture(kept) { slot = .Some(kept) })
+        self.Widget.QueueDraw()
+    }
+}
+
+fn NewPosterFrame() PosterFrame {
+    const widget = sit.NewCustomWidget("videos-poster-frame")
+    widget.SetOverflow(.Hidden)
+    widget.AddCssClass("videos-poster")
+    widget.OnMeasure(fn(orientation sit.Orientation, size i32) sit.CustomMeasure {
+        discard size
+        const length = match orientation {
+            Horizontal: posterWidth()
+            Vertical: posterHeight()
+        }
+        sit.CustomMeasure { Minimum = length Natural = length MinimumBaseline = -1 NaturalBaseline = -1 }
+    })
+    const poster = PosterFrame { Widget = widget shown = cells.NewCell<Option<sit.Paintable>>(.None) }
+    const drawn = poster.shown.Clone()
+    widget.OnDraw(fn(snapshot sit.Snapshot, width i32, height i32) void capture($drawn) {
+        const paintable = cells.Read<Option<sit.Paintable>, Option<sit.Paintable>>(drawn, fn(found Option<sit.Paintable>) Option<sit.Paintable> { found }) else { return }
+        const wide = f64.From(width)
+        const tall = f64.From(height)
+        var pictureWidth = f64.From(paintable.GetIntrinsicWidth())
+        var pictureHeight = f64.From(paintable.GetIntrinsicHeight())
+        if pictureWidth <= 0.0 || pictureHeight <= 0.0 {
+            pictureWidth = wide
+            pictureHeight = tall
+        }
+        const scale = num.Max(wide / pictureWidth, tall / pictureHeight)
+        const shownWidth = pictureWidth * scale
+        const shownHeight = pictureHeight * scale
+        snapshot.PushClip(0.0, 0.0, wide, tall)
+        snapshot.Save()
+        snapshot.Translate((wide - shownWidth) / 2.0, (tall - shownHeight) / 2.0)
+        snapshot.AppendPaintable(paintable, shownWidth, shownHeight)
+        snapshot.Restore()
+        snapshot.Pop()
+    })
+    poster
+}

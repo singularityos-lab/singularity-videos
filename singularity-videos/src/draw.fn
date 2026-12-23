@@ -1,0 +1,44 @@
+package main
+
+import sit
+
+/// A box in the coordinates of a widget.
+struct Area {
+    X f64
+    Y f64
+    Width f64
+    Height f64
+
+    fn Right(self) f64 { self.X + self.Width }
+
+    fn Bottom(self) f64 { self.Y + self.Height }
+}
+
+fn NewArea(x f64, y f64, width f64, height f64) Area {
+    Area { X = x Y = y Width = width Height = height }
+}
+
+fn parsedColor(value String) sit.Rgba {
+    const color = sit.ParseRgba(value) else { return sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 1.0 } }
+    color
+}
+
+fn withAlpha(color sit.Rgba, alpha f64) sit.Rgba {
+    sit.Rgba { Red = color.Red Green = color.Green Blue = color.Blue Alpha = alpha }
+}
+
+fn accentColor() sit.Rgba {
+    parsedColor(sit.ThemeAccent())
+}
+
+/// Fills a box, unless it is empty or the colour cannot be seen.
+fn fillArea(snapshot sit.Snapshot, area Area, color sit.Rgba) void {
+    if area.Width <= 0.0 || area.Height <= 0.0 || color.Alpha <= 0.0 return
+    snapshot.AppendColor(color, area.X, area.Y, area.Width, area.Height)
+}
+
+fn fillRounded(snapshot sit.Snapshot, area Area, radius f64, color sit.Rgba) void {
+    snapshot.PushRoundedClip(area.X, area.Y, area.Width, area.Height, radius)
+    snapshot.AppendColor(color, area.X, area.Y, area.Width, area.Height)
+    snapshot.Pop()
+}

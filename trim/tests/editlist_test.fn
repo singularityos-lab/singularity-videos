@@ -1,0 +1,279 @@
+package trim
+
+import sinty.collections as collections
+import sinty.numeric as num
+
+fn seconds(count i64) i64 { count * 1000000000 }
+
+fn millis(count i64) i64 { count * 1000000 }
+
+fn sizedClip(name String, duration i64, width i32, height i32) EditClip {
+    const clip = NewEditClip("file:///videos/" + name, duration)
+    clip.SetSize(width, height)
+    clip.SetRate(25, 1)
+    clip
+}
+
+fn sampleClip(name String, duration i64) EditClip {
+    sizedClip(name, duration, 1920, 1080)
+}
+
+fn near(left f64, right f64, room f64) bool {
+    num.Abs(left - right) <= room
+}
+
+fn close(left f64, right f64) bool {
+    near(left, right, 0.000000001)
+}
+
+fn rangeIs(ranges collections.Vec<TimeRange>, index i32, start i64, end i64) bool {
+    if index >= ranges.Len() return false
+    const range = collections.At<TimeRange>(ranges, index)
+    range.Start == start && range.End == end
+}
+
+fn segmentAt(edits EditList, index i32) Segment {
+    collections.At<Segment>(edits.Segments(), index)
+}
+
+test "trim points stay in order and inside the clip" {
+    const clip = sampleClip("a.mp4", seconds(10))
+    expect(clip.KeptDuration() == seconds(10))
+    clip.SetTrim(seconds(2), seconds(7))
+    expect(clip.InPoint() == seconds(2))
+    expect(clip.OutPoint() == seconds(7))
+    expect(clip.KeptDuration() == seconds(5))
+    clip.SetTrim(seconds(9), seconds(3))
+    expect(clip.InPoint() == seconds(3))
+    expect(clip.OutPoint() == seconds(9))
+    clip.SetTrim(-seconds(5), seconds(50))
+    expect(clip.InPoint() == 0)
+    expect(clip.OutPoint() == seconds(10))
+    clip.SetTrim(seconds(2), seconds(7))
+    const edits = NewEditList()
+    edits.Add(clip)
+    expect(edits.Segments().Len() == 1)
+    const segment = segmentAt(edits, 0)
+    expect(segment.Start == seconds(2))
+    expect(segment.End == seconds(7))
+    expect(segment.OutputOffset == 0)
+    expect(edits.OutputDuration() == seconds(5))
+    clip.ResetTrim()
+    expect(clip.KeptDuration() == seconds(10))
+}
+
+test "cuts merge, are found and can be removed" {
+    const clip = sampleClip("a.mp4", seconds(10))
+    clip.SetTrim(seconds(2), seconds(7))
+    clip.AddCut(seconds(3), seconds(4))
+    clip.AddCut(seconds(6), seconds(5))
+    const kept = clip.KeptRanges()
+    expect(kept.Len() == 3)
+    expect(rangeIs(kept, 0, seconds(2), seconds(3)))
+    expect(rangeIs(kept, 1, seconds(4), seconds(5)))
+    expect(rangeIs(kept, 2, seconds(6), seconds(7)))
+    expect(clip.KeptDuration() == seconds(3))
+    expect(!clip.IsKept(millis(3500)))
+    expect(clip.IsKept(millis(4500)))
+    expect(clip.NextKept(millis(3500)) == seconds(4))
+    expect(clip.NextKept(seconds(7)) == -1)
+    clip.AddCut(millis(3500), millis(5500))
+    expect(clip.Cuts().Len() == 1)
+    expect(rangeIs(clip.Cuts(), 0, seconds(3), seconds(6)))
+    expect(clip.KeptDuration() == seconds(2))
+    clip.AddCut(0, seconds(1))
+    expect(clip.Cuts().Len() == 2)
+    expect(rangeIs(clip.Cuts(), 0, 0, seconds(1)))
+    expect(clip.KeptDuration() == seconds(2))
+    expect(clip.RemoveCutAt(seconds(4)))
+    expect(!clip.RemoveCutAt(seconds(4)))
+    expect(clip.Cuts().Len() == 1)
+    expect(clip.KeptDuration() == seconds(5))
+    clip.AddCut(seconds(2), seconds(7))
+    expect(clip.KeptDuration() == 0)
+    const edits = NewEditList()
+    edits.Add(clip)
+    expect(edits.Segments().Len() == 0)
+    expect(edits.OutputDuration() == 0)
+}
+
+test "clips join, move and leave" {
+    const edits = NewEditList()
+    const first = sampleClip("a.mp4", seconds(10))
+    const second = sampleClip("b.mp4", seconds(4))
+    first.SetTrim(seconds(1), seconds(6))
+    first.AddCut(seconds(2), seconds(3))
+    second.SetTrim(millis(500), seconds(4))
+    edits.Add(first)
+    edits.Add(second)
+    expect(edits.Size() == 2)
+    expect(edits.OutputDuration() == millis(7500))
+    expect(edits.SourceDuration() == seconds(14))
+    expect(edits.Segments().Len() == 3)
+    const one = segmentAt(edits, 0)
+    expect(one.ClipIndex == 0 && one.Start == seconds(1) && one.End == seconds(2) && one.OutputOffset == 0)
+    const two = segmentAt(edits, 1)
+    expect(two.ClipIndex == 0 && two.Start == seconds(3) && two.End == seconds(6) && two.OutputOffset == seconds(1))
+    const three = segmentAt(edits, 2)
+    expect(three.ClipIndex == 1 && three.Start == millis(500) && three.OutputOffset == seconds(4))
+    expect(three.Uri == "file:///videos/b.mp4")
+    const late = edits.ClipAt(seconds(12))
+    expect(late.Index == 1 && late.Local == seconds(2))
+    const early = edits.ClipAt(seconds(3))
+    expect(early.Index == 0 && early.Local == seconds(3))
+    expect(edits.ClipOffset(1) == seconds(10))
+    expect(edits.OutputPosition(0, seconds(4)) == seconds(2))
+    expect(edits.OutputPosition(1, seconds(1)) == millis(4500))
+    expect(edits.Move(1, 0))
+    expect(!edits.Move(0, 0))
+    expect(!edits.Move(0, 5))
+    const moved = segmentAt(edits, 0)
+    expect(moved.ClipIndex == 0)
+    expect(moved.Uri == "file:///videos/b.mp4")
+    expect(moved.OutputOffset == 0)
+    expect(segmentAt(edits, 1).OutputOffset == millis(3500))
+    expect(edits.OutputDuration() == millis(7500))
+    edits.RemoveAt(0)
+    expect(edits.Size() == 1)
+    expect(edits.OutputDuration() == seconds(4))
+}
+
+test "times snap to frames and read as timecodes" {
+    const clip = sampleClip("a.mp4", seconds(10))
+    expect(clip.FrameDuration() == millis(40))
+    expect(clip.Snap(millis(1019)) == seconds(1))
+    expect(clip.Snap(millis(1021)) == millis(1040))
+    expect(clip.Snap(seconds(20)) == seconds(10))
+    expect(clip.FrameAt(seconds(1)) == 25)
+    expect(clip.FrameAt(millis(1039)) == 25)
+    const film = sampleClip("b.mp4", seconds(10))
+    film.SetRate(30000, 1001)
+    expect(film.FrameAt(film.Snap(seconds(1))) == 30)
+    expect(FormatTimecode(0) == "00:00:00.000")
+    expect(FormatTimecode(seconds(3723) + millis(45)) == "01:02:03.045")
+    expect(FormatTimecode(-5) == "00:00:00.000")
+}
+
+test "crops turn with the picture and stay even" {
+    const box = NewCropBox(0.1, 0.2, 0.3, 0.05)
+    const once = box.Rotated(1)
+    expect(close(once.Left, 0.05) && close(once.Top, 0.1) && close(once.Right, 0.2) && close(once.Bottom, 0.3))
+    const around = box.Rotated(4)
+    expect(close(around.Left, 0.1) && close(around.Bottom, 0.05))
+    const back = box.Rotated(1).Rotated(-1)
+    expect(close(back.Top, 0.2) && close(back.Right, 0.3))
+    const half = box.Rotated(2)
+    expect(close(half.Left, 0.3) && close(half.Top, 0.05))
+    const normal = NewCropBox(0.7, -1.0, 0.7, 0.0).Normalized()
+    expect(normal.WidthFraction() >= CropMinSize() - 0.000000001)
+    expect(normal.Top == 0.0)
+    const cut = NewCropBox(0.1, 0.1, 0.1, 0.1).Pixels(1921, 1081)
+    expect(cut.Left == 192 && cut.Top == 108)
+    expect(cut.Right % 2 == 0 && cut.Bottom % 2 == 0)
+    const square = CropWithAspect(1.0, 1920, 1080)
+    expect(close(square.Left, (1920.0 - 1080.0) / 2.0 / 1920.0) && close(square.Top, 0.0))
+    const tall = CropWithAspect(9.0 / 16.0, 1920, 1080)
+    expect(near(tall.WidthFraction() * 1920.0 / 1080.0, 9.0 / 16.0, 0.000001))
+    const wide = CropWithAspect(21.0 / 9.0, 1920, 1080)
+    expect(close(wide.Left, 0.0) && wide.Top > 0.0)
+}
+
+fn sizeIs(size PixelSize, width i32, height i32) bool {
+    size.Width == width && size.Height == height
+}
+
+test "turned and cropped frames have the right size" {
+    expect(sizeIs(RotatedSize(1920, 1080, 1), 1080, 1920))
+    expect(sizeIs(RotatedSize(1920, 1080, 2), 1920, 1080))
+    expect(sizeIs(RotatedSize(1920, 1080, -1), 1080, 1920))
+    expect(sizeIs(CroppedSize(1920, 1080, 0, NewCropBox(0.25, 0.0, 0.25, 0.0)), 960, 1080))
+    expect(sizeIs(CroppedSize(1920, 1080, 1, NewCropBox(0.0, 0.25, 0.0, 0.25)), 1080, 960))
+    expect(FlipMethod(1) == "clockwise")
+    expect(FlipMethod(3) == "counterclockwise")
+    expect(FlipMethod(-1) == "counterclockwise")
+    expect(FlipMethod(2) == "rotate-180")
+    expect(FlipMethod(0) == "none")
+    const edits = NewEditList()
+    edits.Add(sampleClip("a.mp4", seconds(10)))
+    edits.SetCrop(NewCropBox(0.1, 0.2, 0.3, 0.05))
+    edits.RotateBy(1)
+    expect(edits.Rotation() == 1)
+    expect(close(edits.Crop().Left, 0.05) && close(edits.Crop().Top, 0.1))
+    edits.RotateBy(-1)
+    expect(edits.Rotation() == 0)
+    expect(close(edits.Crop().Left, 0.1))
+    edits.RotateBy(3)
+    expect(edits.Rotation() == 3)
+    expect(close(edits.Crop().Left, 0.2))
+}
+
+test "outputs fit the preset" {
+    const high = NewExportPreset(.High)
+    const medium = NewExportPreset(.Medium)
+    const small = NewExportPreset(.Small)
+    const edits = NewEditList()
+    edits.Add(sampleClip("a.mp4", seconds(10)))
+    expect(sizeIs(edits.OutputSize(high), 1920, 1080))
+    expect(sizeIs(edits.OutputSize(medium), 1280, 720))
+    expect(sizeIs(edits.OutputSize(small), 854, 480))
+    edits.SetRotation(1)
+    expect(sizeIs(edits.OutputSize(medium), 720, 1280))
+    edits.SetRotation(0)
+    edits.SetCrop(NewCropBox(0.21875, 0.0, 0.21875, 0.0))
+    expect(sizeIs(edits.OutputSize(medium), 720, 720))
+    const little = NewEditList()
+    little.Add(sizedClip("s.mp4", seconds(1), 640, 360))
+    expect(sizeIs(little.OutputSize(high), 640, 360))
+    const odd = NewEditList()
+    odd.Add(sizedClip("o.mp4", seconds(1), 321, 241))
+    const size = odd.OutputSize(high)
+    expect(size.Width % 2 == 0 && size.Height % 2 == 0)
+    const sound = NewEditList()
+    const song = sizedClip("a.ogg", seconds(1), 0, 0)
+    song.SetStreams(false, true)
+    sound.Add(song)
+    expect(sizeIs(sound.OutputSize(medium), 1280, 720))
+    const rate = edits.OutputFramerate()
+    expect(rate.Num == 25 && rate.Den == 1)
+    const fast = NewEditList()
+    const quick = sampleClip("f.mp4", seconds(1))
+    quick.SetRate(120, 1)
+    fast.Add(quick)
+    const capped = fast.OutputFramerate()
+    expect(capped.Num == 60 && capped.Den == 1)
+}
+
+test "presets set limits and rates" {
+    const high = NewExportPreset(.High)
+    const medium = NewExportPreset(.Medium)
+    const small = NewExportPreset(.Small)
+    expect(high.MaxLongSide() == 1920 && high.MaxShortSide() == 1080)
+    expect(medium.MaxLongSide() == 1280 && medium.MaxShortSide() == 720)
+    expect(small.MaxLongSide() == 854 && small.MaxShortSide() == 480)
+    expect(high.VideoKbps(.Mp4, 1920, 1080) == 8087)
+    expect(medium.VideoKbps(.Mp4, 1280, 720) == 2765)
+    expect(medium.VideoKbps(.Webm, 1280, 720) == 1935)
+    expect(small.VideoKbps(.Mp4, 854, 480) == 984)
+    expect(small.VideoKbps(.Mp4, 16, 16) == 200)
+    expect(high.VideoKbps(.Mp4, 720, 720) > medium.VideoKbps(.Mp4, 720, 720))
+    expect(medium.VideoKbps(.Mp4, 720, 720) > small.VideoKbps(.Mp4, 720, 720))
+    expect(high.AudioKbps() > medium.AudioKbps() && medium.AudioKbps() > small.AudioKbps())
+    expect(medium.EstimatedBytes(.Mp4, 1280, 720, seconds(8)) == 2893000)
+    expect(high.Vp9CpuUsed() < small.Vp9CpuUsed())
+    match ParseExportFormat("WebM") {
+        Some(format): expect(format.IsWebm())
+        None: expect(false)
+    }
+    match ParseExportFormat("mkv") {
+        Some(_): expect(false)
+        None: {}
+    }
+    match ParseExportQuality("small") {
+        Some(quality): expect(quality.Index() == 2)
+        None: expect(false)
+    }
+    match ParseExportFormat("mp4") {
+        Some(format): expect(format.Extension() == "mp4")
+        None: expect(false)
+    }
+}

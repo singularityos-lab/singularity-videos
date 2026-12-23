@@ -1,0 +1,253 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.collections as collections
+import sinty.imaging as imaging
+import sinty.media as media
+import sinty.numeric as num
+import sit
+import sit.gio as gio
+import std.bytes
+import std.text
+import texts
+
+/// The pictures that are loaded, those someone waits for and the video files still to look at.
+struct thumbnailState {
+    memory collections.Map<sit.Texture>
+    waiting collections.Map<cells.Signal<sit.Texture>>
+    frames texts.List
+    busy bool
+}
+
+/// Loads small pictures of videos and services once, keeping them in memory and in the cache folder.
+struct Thumbnails {
+    state cells.Cell<thumbnailState>
+    folder String
+
+    fn Clone(self) Thumbnails {
+        Thumbnails { state = self.state.Clone() folder = self.folder }
+    }
+
+    fn cached(self, key String) Option<sit.Texture> {
+        cells.Read<thumbnailState, Option<sit.Texture>>(self.state, fn(state thumbnailState) Option<sit.Texture> capture(key) {
+            var found Option<sit.Texture> = .None
+            discard state.memory.Visit(key, fn(texture sit.Texture) void capture(&found) { found = .Some(texture) })
+            found
+        })
+    }
+
+    fn cachePath(self, key String) String {
+        gio.BuildFilename(self.folder, gio.ComputeChecksumForString(.Md5, "2:" + key) + ".png")
+    }
+
+    /// Answers from memory or joins those who wait; false when the caller must load the picture.
+    fn wait(self, key String, $ready fn(sit.Texture) void) bool {
+        match self.cached(key) {
+            Some(texture): {
+                ready(texture)
+                return true
+            }
+            None: {}
+        }
+        const joined = cells.Change<thumbnailState, bool>(self.state, fn(&state thumbnailState) bool capture(key) {
+            if state.waiting.Has(key) return true
+            state.waiting.Set(key, cells.NewSignal<sit.Texture>())
+            false
+        })
+        self.state.With(fn(state thumbnailState) void capture(key, $ready) {
+            discard state.waiting.Visit(key, fn(list cells.Signal<sit.Texture>) void capture($ready) { discard list.Connect($ready) })
+        })
+        joined
+    }
+
+    fn deliver(self, key String, found Option<sit.Texture>) void {
+        const list = cells.Change<thumbnailState, Option<cells.Signal<sit.Texture>>>(self.state, fn(&state thumbnailState) Option<cells.Signal<sit.Texture>> capture(key, found) {
+            match found {
+                Some(texture): state.memory.Set(key, texture)
+                None: {}
+            }
+            state.waiting.Remove(key)
+        }) else { return }
+        const texture = found else { return }
+        list.Emit(texture)
+    }
+
+    fn fromDisk(self, key String) bool {
+        const path = self.cachePath(key)
+        if !gio.FileTest(path, gio.FileTestExists()) return false
+        const texture = sit.NewTextureFromFilename(path) else { return false }
+        self.deliver(key, .Some(texture))
+        true
+    }
+
+    /// Loads a picture from the network.
+    fn LoadUrl(self, url String, $ready fn(sit.Texture) void) void {
+        if text.ByteLen(url) == 0 return
+        if self.wait(url, $ready) || self.fromDisk(url) return
+        const thumbnails = self.Clone()
+        const path = self.cachePath(url)
+        discard sinty.RunWithResult<Option<own bytes.Bytes>>($fn() Option<own bytes.Bytes> capture(url, path) { fetchPicture(url, path) }, fn(body Option<own bytes.Bytes>) void capture($thumbnails, url) {
+            var texture Option<sit.Texture> = .None
+            match body {
+                Some(data): match sit.NewTextureFromBytes(data) {
+                    Ok(made): { texture = .Some(made) }
+                    Err(_): {}
+                }
+                None: {}
+            }
+            thumbnails.deliver(url, texture)
+        })
+    }
+
+    /// Loads a frame of a video file; stamp changes when the file does.
+    fn LoadVideoFrame(self, path String, stamp String, $ready fn(sit.Texture) void) void {
+        const key = "frame:" + path + ":" + stamp
+        if self.wait(key, $ready) || self.fromDisk(key) return
+        self.state.Edit(fn(&state thumbnailState) void capture(key) { state.frames.Append(key) })
+        self.pump()
+    }
+
+    fn pump(self) void {
+        const next = cells.Change<thumbnailState, Option<String>>(self.state, fn(&state thumbnailState) Option<String> {
+            if state.busy || state.frames.Len() == 0 return .None
+            state.busy = true
+            const key = state.frames.At(0)
+            state.frames.RemoveAt(0)
+            .Some(key)
+        })
+        const key = next else { return }
+        const uri = gio.LocalFileUri(texts.Slice(key, 6, texts.LastIndexOf(key, ":")))
+        const disk = self.cachePath(key)
+        const thumbnails = self.Clone()
+        discard sinty.RunWithResult<bool>($fn() bool capture(uri, disk) {
+            const background = sinty.EnterBackgroundWork()
+            const saved = grabFrame(uri, disk)
+            background.Finish()
+            saved
+        }, fn(saved bool) void capture($thumbnails, key, disk) {
+            var texture Option<sit.Texture> = .None
+            if saved {
+                match sit.NewTextureFromFilename(disk) {
+                    Ok(made): { texture = .Some(made) }
+                    Err(_): {}
+                }
+            }
+            thumbnails.deliver(key, texture)
+            thumbnails.state.Edit(fn(&state thumbnailState) void { state.busy = false })
+            thumbnails.pump()
+        })
+    }
+}
+
+@threadlocal
+var sharedThumbnails Option<Thumbnails> = .None
+
+/// The thumbnails every page shares.
+fn SharedThumbnails() Thumbnails {
+    match sharedThumbnails.With(fn(found Option<Thumbnails>) Option<Thumbnails> {
+        const kept = found else { return .None }
+        .Some(kept.Clone())
+    }) {
+        Some(ready): { return ready }
+        None: {}
+    }
+    const folder = gio.BuildFilename3(gio.XdgUserCacheDir(), "dev.sinty.videos", "thumbnails")
+    discard gio.MkdirWithParents(folder, 448)
+    const made = Thumbnails {
+        state = cells.NewCell<thumbnailState>(thumbnailState {
+            memory = collections.NewMap<sit.Texture>()
+            waiting = collections.NewMap<cells.Signal<sit.Texture>>()
+            frames = texts.NewList()
+            busy = false
+        })
+        folder = folder
+    }
+    const kept = made.Clone()
+    sharedThumbnails.Edit(fn(&slot Option<Thumbnails>) void capture($kept) { slot = .Some(kept) })
+    made
+}
+
+/// Reads a picture of at most 16 MiB and keeps it in a file.
+fn fetchPicture(url String, path String) Option<own bytes.Bytes> {
+    var request = sinty.NewHttpRequest("GET", url, bytes.FromText(""), 20, 16777216) else { return .None }
+    request.SetHeader("User-Agent", "Singularity-Videos/0.1") else { return .None }
+    const response = sinty.HttpExchange($request) else { return .None }
+    if response.Status != 200 return .None
+    const size = response.Body.Len() else { return .None }
+    if size == 0 return .None
+    const body = response.Body.Copy()
+    discard gio.FileSetContents(path, body)
+    .Some(body)
+}
+
+/// Tells whether a picture is almost black, looking at one pixel in 81.
+fn isDark(address u64, picture media.SamplePicture, stride i32) bool {
+    var sum i64 = 0
+    var count i64 = 0
+    // SAFETY: address holds stride times height bytes while the sample is mapped.
+    unsafe {
+        const data = pointerFromAddress<*const u8>(usize.From(address))
+        var y = 0
+        while y < picture.Height {
+            var x = 0
+            while x < picture.Width {
+                const at = usize.From(y * stride + x * 4)
+                sum += i64.From(*(data + at)) + i64.From(*(data + at + 1)) + i64.From(*(data + at + 2))
+                count += 3
+                x += 9
+            }
+            y += 9
+        }
+    }
+    count > 0 && sum / count < 14
+}
+
+/// Writes the first frame that is not dark, looked for in four places, as a PNG file.
+fn grabFrame(uri String, path String) bool {
+    const graph = media.ParsePipeline("uridecodebin name=src expose-all-streams=false ! videoconvert ! videoscale ! video/x-raw,format=RGBA,height=270,pixel-aspect-ratio=1/1 ! appsink name=sink sync=false max-buffers=1") else { return false }
+    const source = graph.Find("src") else { return false }
+    const sink = graph.Find("sink") else { return false }
+    discard source.SetText("uri", uri)
+    discard source.Set("caps", "video/x-raw(ANY)")
+    discard graph.SetState(.Paused)
+    const ready = graph.WaitState(15000000000)
+    const saved = ready && grabFrom(graph, sink, path)
+    discard graph.SetState(.Null)
+    saved
+}
+
+fn grabFrom(graph media.Element, sink media.Element, path String) bool {
+    const duration = graph.Duration() else { 0 }
+    const spots = if duration > 0 { [duration / 10, duration / 3, duration / 2, duration * 2 / 3] } else { [-1, -1, -1, -1] }
+    const last = if duration > 0 { 3 } else { 0 }
+    var index = 0
+    while index <= last {
+        const spot = spots[index]
+        if spot >= 0 {
+            discard graph.Seek(1.0, media.SeekFlush() + media.SeekKeyUnit(), spot, -1)
+            discard graph.WaitState(10000000000)
+        }
+        const sample = sink.PullPreroll(5000000000) else { return false }
+        const picture = sample.Picture() else { return false }
+        const stride = picture.Width * 4
+        const dark = sample.WithData(fn(address u64, size u64) bool capture(picture, stride) {
+            if size < num.WideOf(i64.From(stride) * i64.From(picture.Height)) return true
+            isDark(address, picture, stride)
+        })
+        if !dark || index == last return savePicture(sample, picture, path)
+        index += 1
+    }
+    false
+}
+
+fn savePicture(sample media.Sample, picture media.SamplePicture, path String) bool {
+    const pixels = num.OctetsOf(sample.Data()) else { return false }
+    const raster = imaging.Raster { Width = picture.Width Height = picture.Height Channels = 4 Pixels = pixels }
+    const encoded = imaging.EncodePng(raster) else { return false }
+    const data = encoded.ToBytes() else { return false }
+    match gio.FileSetContents(path, data) {
+        Ok(_): true
+        Err(_): false
+    }
+}

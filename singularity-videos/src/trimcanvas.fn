@@ -1,0 +1,417 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.numeric as num
+import sit
+import trim
+
+fn cropHandle() f64 { 16.0 }
+
+fn cropEdge() f64 { 10.0 }
+
+fn canvasPad() f64 { 16.0 }
+
+/// The part of the crop box that a drag moves.
+enum cropGrab {
+    Nothing
+    Whole
+    TopLeft
+    TopRight
+    BottomLeft
+    BottomRight
+    LeftEdge
+    RightEdge
+    TopEdge
+    BottomEdge
+}
+
+fn isGrabbed(grab cropGrab) bool {
+    match grab {
+        Nothing: false
+        _: true
+    }
+}
+
+/// A crop box set by dragging, final when the drag ended.
+struct CropChange {
+    Box trim.CropBox
+    Final bool
+}
+
+struct canvasState {
+    paintable Option<sit.Paintable>
+    crop trim.CropBox
+    rotation i32
+    cropping bool
+    aspect f64
+    grab cropGrab
+    grabStart trim.CropBox
+    accent sit.Rgba
+    overlay f64
+}
+
+/// Shows the picture as it will be exported, turned and dimmed outside the crop, and lets the crop box be dragged.
+struct TrimCanvas implements sinty.Animatable {
+    Widget sit.CustomWidget
+    CropChanged cells.Signal<CropChange>
+    state cells.Cell<canvasState>
+
+    fn Clone(self) TrimCanvas {
+        TrimCanvas { Widget = self.Widget CropChanged = self.CropChanged.Clone() state = self.state.Clone() }
+    }
+
+    fn MotionKey(self) String {
+        sinty.WidgetKey(self.Widget)
+    }
+
+    fn ClockWidget(self) Option<sit.WidgetRef> {
+        .Some(self.Widget.AsWidget())
+    }
+
+    fn ReadNumber(self, property String) f64 {
+        discard property
+        cells.Read<canvasState, f64>(self.state, fn(state canvasState) f64 { state.overlay })
+    }
+
+    fn WriteNumber(self, property String, value f64) void {
+        discard property
+        self.state.Edit(fn(&state canvasState) void capture(value) { state.overlay = value })
+        self.Widget.QueueDraw()
+    }
+
+    fn SetRotation(self, rotation i32) void {
+        self.state.Edit(fn(&state canvasState) void capture(rotation) { state.rotation = rotation })
+        self.Widget.QueueDraw()
+    }
+
+    fn SetCrop(self, box trim.CropBox) void {
+        self.state.Edit(fn(&state canvasState) void capture(box) { state.crop = box })
+        self.Widget.QueueDraw()
+    }
+
+    /// The fixed ratio of the crop box, or 0 when it is free.
+    fn Aspect(self) f64 {
+        cells.Read<canvasState, f64>(self.state, fn(state canvasState) f64 { state.aspect })
+    }
+
+    fn SetAspect(self, aspect f64) void {
+        self.state.Edit(fn(&state canvasState) void capture(aspect) { state.aspect = aspect })
+    }
+
+    /// Shows or hides the crop frame.
+    fn SetCropMode(self, cropping bool) void {
+        const changed = cells.Change<canvasState, bool>(self.state, fn(&state canvasState) bool capture(cropping) {
+            if state.cropping == cropping return false
+            state.cropping = cropping
+            true
+        })
+        if !changed return
+        discard sinty.Tween(self.Clone(), "overlay-opacity", if cropping { 1.0 } else { 0.0 }, sinty.DurationMs(.Medium), if cropping { .Enter } else { .Exit })
+        self.updateCursor(-1.0, -1.0)
+    }
+
+    fn SetPaintable(self, paintable sit.LivePaintable) void {
+        const shown = paintable.AsPaintable()
+        self.state.Edit(fn(&state canvasState) void capture(shown) { state.paintable = .Some(shown) })
+        const widget = self.Widget
+        discard paintable.OnInvalidateContents(fn() void capture(widget) { widget.QueueDraw() })
+        discard paintable.OnInvalidateSize(fn() void capture(widget) { widget.QueueDraw() })
+        widget.QueueDraw()
+    }
+
+    /// The size the picture is shown at before it is turned.
+    fn FrameSize(self) trim.PixelSize {
+        const shown = cells.Read<canvasState, Option<sit.Paintable>>(self.state, fn(state canvasState) Option<sit.Paintable> { state.paintable })
+        const fallback = trim.PixelSize { Width = 16 Height = 9 }
+        const paintable = shown else { return fallback }
+        const width = paintable.GetIntrinsicWidth()
+        const height = paintable.GetIntrinsicHeight()
+        if width <= 0 || height <= 0 return fallback
+        const ratio = paintable.GetIntrinsicAspectRatio()
+        if ratio <= 0.0 return trim.PixelSize { Width = width Height = height }
+        trim.PixelSize { Width = num.RoundInt(f64.From(height) * ratio) Height = height }
+    }
+
+    fn frameArea(self) Area {
+        const rotation = cells.Read<canvasState, i32>(self.state, fn(state canvasState) i32 { state.rotation })
+        const frame = self.FrameSize()
+        const turned = trim.RotatedSize(frame.Width, frame.Height, rotation)
+        const top = if sinty.TitlebarInsetFor(self.Widget) > 0 { f64.From(sinty.ViewEdgeInsetHeight()) } else { canvasPad() }
+        const width = f64.From(self.Widget.GetWidth())
+        const height = f64.From(self.Widget.GetHeight())
+        const roomWidth = num.Max(1.0, width - 2.0 * canvasPad())
+        const roomHeight = num.Max(1.0, height - top - canvasPad())
+        const scale = num.Min(roomWidth / f64.From(turned.Width), roomHeight / f64.From(turned.Height))
+        const wide = f64.From(turned.Width) * scale
+        const tall = f64.From(turned.Height) * scale
+        NewArea((width - wide) / 2.0, top + (roomHeight - tall) / 2.0, wide, tall)
+    }
+
+    fn crop(self) trim.CropBox {
+        cells.Read<canvasState, trim.CropBox>(self.state, fn(state canvasState) trim.CropBox { state.crop })
+    }
+
+    fn cropArea(self, frame Area) Area {
+        const box = self.crop()
+        NewArea(frame.X + box.Left * frame.Width, frame.Y + box.Top * frame.Height, frame.Width * box.WidthFraction(), frame.Height * box.HeightFraction())
+    }
+
+    fn draw(self, snapshot sit.Snapshot) void {
+        const frame = self.frameArea()
+        self.drawPicture(snapshot, frame)
+        const crop = self.crop()
+        const area = self.cropArea(frame)
+        const overlay = self.ReadNumber("overlay-opacity")
+        if !crop.IsIdentity() || overlay > 0.01 {
+            const dim = shade(if crop.IsIdentity() { 0.0 } else { 0.55 + 0.25 * (1.0 - overlay) })
+            fillArea(snapshot, NewArea(frame.X, frame.Y, frame.Width, area.Y - frame.Y), dim)
+            fillArea(snapshot, NewArea(frame.X, area.Bottom(), frame.Width, frame.Bottom() - area.Bottom()), dim)
+            fillArea(snapshot, NewArea(frame.X, area.Y, area.X - frame.X, area.Height), dim)
+            fillArea(snapshot, NewArea(area.Right(), area.Y, frame.Right() - area.Right(), area.Height), dim)
+        }
+        if overlay <= 0.01 return
+        const thirds = white(0.35 * overlay)
+        var index = 1
+        while index < 3 {
+            const part = f64.From(index) / 3.0
+            fillArea(snapshot, NewArea(area.X + area.Width * part, area.Y, 1.0, area.Height), thirds)
+            fillArea(snapshot, NewArea(area.X, area.Y + area.Height * part, area.Width, 1.0), thirds)
+            index += 1
+        }
+        const edge = white(0.9 * overlay)
+        snapshot.AppendBorder(area.X, area.Y, area.Width, area.Height, 0.0, [2.0, 2.0, 2.0, 2.0], [edge, edge, edge, edge])
+        const accent = cells.Read<canvasState, sit.Rgba>(self.state, fn(state canvasState) sit.Rgba { state.accent })
+        drawCorners(snapshot, area, withAlpha(accent, overlay))
+    }
+
+    fn drawPicture(self, snapshot sit.Snapshot, frame Area) void {
+        const paintable = cells.Read<canvasState, Option<sit.Paintable>>(self.state, fn(state canvasState) Option<sit.Paintable> { state.paintable }) else { return }
+        const rotation = cells.Read<canvasState, i32>(self.state, fn(state canvasState) i32 { state.rotation })
+        const turns = (rotation % 4 + 4) % 4
+        const odd = turns % 2 == 1
+        const wide = if odd { frame.Height } else { frame.Width }
+        const tall = if odd { frame.Width } else { frame.Height }
+        snapshot.Save()
+        snapshot.Translate(frame.X + frame.Width / 2.0, frame.Y + frame.Height / 2.0)
+        snapshot.Rotate(90.0 * f64.From(turns))
+        snapshot.Translate(-wide / 2.0, -tall / 2.0)
+        snapshot.AppendPaintable(paintable, wide, tall)
+        snapshot.Restore()
+    }
+
+    fn hit(self, x f64, y f64) cropGrab {
+        const area = self.cropArea(self.frameArea())
+        const nearLeft = num.Abs(x - area.X) <= cropHandle()
+        const nearRight = num.Abs(x - area.Right()) <= cropHandle()
+        const nearTop = num.Abs(y - area.Y) <= cropHandle()
+        const nearBottom = num.Abs(y - area.Bottom()) <= cropHandle()
+        if nearLeft && nearTop return .TopLeft
+        if nearRight && nearTop return .TopRight
+        if nearLeft && nearBottom return .BottomLeft
+        if nearRight && nearBottom return .BottomRight
+        const insideY = y > area.Y && y < area.Bottom()
+        const insideX = x > area.X && x < area.Right()
+        if self.Aspect() <= 0.0 {
+            if num.Abs(x - area.X) <= cropEdge() && insideY return .LeftEdge
+            if num.Abs(x - area.Right()) <= cropEdge() && insideY return .RightEdge
+            if num.Abs(y - area.Y) <= cropEdge() && insideX return .TopEdge
+            if num.Abs(y - area.Bottom()) <= cropEdge() && insideX return .BottomEdge
+        }
+        if insideX && insideY return .Whole
+        .Nothing
+    }
+
+    fn cropping(self) bool {
+        cells.Read<canvasState, bool>(self.state, fn(state canvasState) bool { state.cropping })
+    }
+
+    fn updateCursor(self, x f64, y f64) void {
+        const name = if self.cropping() && x >= 0.0 { grabCursor(self.hit(x, y)) } else { "" }
+        self.Widget.SetCursorFromName(name)
+    }
+
+    fn beginDrag(self, x f64, y f64) bool {
+        const grab = if self.cropping() { self.hit(x, y) } else { .Nothing }
+        self.state.Edit(fn(&state canvasState) void capture(grab) {
+            state.grab = grab
+            state.grabStart = state.crop
+        })
+        isGrabbed(grab)
+    }
+
+    fn dragTo(self, x f64, y f64, final bool) void {
+        const grab = cells.Read<canvasState, cropGrab>(self.state, fn(state canvasState) cropGrab { state.grab })
+        if !isGrabbed(grab) return
+        const frame = self.frameArea()
+        if frame.Width <= 0.0 || frame.Height <= 0.0 return
+        const start = cells.Read<canvasState, trim.CropBox>(self.state, fn(state canvasState) trim.CropBox { state.grabStart })
+        const box = draggedCrop(start, grab, x / frame.Width, y / frame.Height, self.Aspect(), frame).Normalized()
+        self.SetCrop(box)
+        self.CropChanged.Emit(CropChange { Box = box Final = final })
+    }
+
+    fn followAccent(self) void {
+        const accent = accentColor()
+        self.state.Edit(fn(&state canvasState) void capture(accent) { state.accent = accent })
+        self.Widget.QueueDraw()
+    }
+}
+
+/// The crop box a drag leads to, given in fractions of the frame.
+fn draggedCrop(start trim.CropBox, grab cropGrab, x f64, y f64, aspect f64, frame Area) trim.CropBox {
+    const least = trim.CropMinSize()
+    var left = start.Left
+    var top = start.Top
+    var right = start.Right
+    var bottom = start.Bottom
+    match grab {
+        Nothing: {}
+        Whole: {
+            const across = num.Clamp(x, -left, right)
+            const down = num.Clamp(y, -top, bottom)
+            left += across
+            right -= across
+            top += down
+            bottom -= down
+        }
+        LeftEdge: { left = num.Clamp(left + x, 0.0, 1.0 - right - least) }
+        RightEdge: { right = num.Clamp(right - x, 0.0, 1.0 - left - least) }
+        TopEdge: { top = num.Clamp(top + y, 0.0, 1.0 - bottom - least) }
+        BottomEdge: { bottom = num.Clamp(bottom - y, 0.0, 1.0 - top - least) }
+        _: { return draggedCorner(start, isLeftCorner(grab), isTopCorner(grab), x, y, aspect, frame) }
+    }
+    trim.NewCropBox(left, top, right, bottom)
+}
+
+fn isLeftCorner(grab cropGrab) bool {
+    match grab {
+        TopLeft: true
+        BottomLeft: true
+        _: false
+    }
+}
+
+fn isTopCorner(grab cropGrab) bool {
+    match grab {
+        TopLeft: true
+        TopRight: true
+        _: false
+    }
+}
+
+fn draggedCorner(start trim.CropBox, fromLeft bool, fromTop bool, x f64, y f64, aspect f64, frame Area) trim.CropBox {
+    const least = trim.CropMinSize()
+    var left = start.Left
+    var top = start.Top
+    var right = start.Right
+    var bottom = start.Bottom
+    if fromLeft {
+        left = num.Clamp(left + x, 0.0, 1.0 - right - least)
+    } else {
+        right = num.Clamp(right - x, 0.0, 1.0 - left - least)
+    }
+    if aspect <= 0.0 {
+        if fromTop {
+            top = num.Clamp(top + y, 0.0, 1.0 - bottom - least)
+        } else {
+            bottom = num.Clamp(bottom - y, 0.0, 1.0 - top - least)
+        }
+        return trim.NewCropBox(left, top, right, bottom)
+    }
+    var tall = (1.0 - left - right) * frame.Width / aspect / frame.Height
+    const limit = if fromTop { 1.0 - bottom } else { 1.0 - top }
+    if tall > limit {
+        tall = limit
+        const wide = tall * frame.Height * aspect / frame.Width
+        if fromLeft {
+            left = 1.0 - right - wide
+        } else {
+            right = 1.0 - left - wide
+        }
+    }
+    if fromTop {
+        top = 1.0 - bottom - tall
+    } else {
+        bottom = 1.0 - top - tall
+    }
+    trim.NewCropBox(left, top, right, bottom)
+}
+
+fn grabCursor(grab cropGrab) String {
+    match grab {
+        Nothing: ""
+        Whole: "move"
+        TopLeft: "nw-resize"
+        TopRight: "ne-resize"
+        BottomLeft: "sw-resize"
+        BottomRight: "se-resize"
+        LeftEdge: "ew-resize"
+        RightEdge: "ew-resize"
+        TopEdge: "ns-resize"
+        BottomEdge: "ns-resize"
+    }
+}
+
+fn drawCorners(snapshot sit.Snapshot, area Area, color sit.Rgba) void {
+    const long = 22.0
+    const thick = 5.0
+    const half = thick / 2.0
+    const left = area.X - half
+    const top = area.Y - half
+    const right = area.Right() + half
+    const bottom = area.Bottom() + half
+    fillArea(snapshot, NewArea(left, top, long, thick), color)
+    fillArea(snapshot, NewArea(left, top, thick, long), color)
+    fillArea(snapshot, NewArea(right - long, top, long, thick), color)
+    fillArea(snapshot, NewArea(right - thick, top, thick, long), color)
+    fillArea(snapshot, NewArea(left, bottom - thick, long, thick), color)
+    fillArea(snapshot, NewArea(left, bottom - long, thick, long), color)
+    fillArea(snapshot, NewArea(right - long, bottom - thick, long, thick), color)
+    fillArea(snapshot, NewArea(right - thick, bottom - long, thick, long), color)
+}
+
+fn wholeFrame() trim.CropBox {
+    trim.NewCropBox(0.0, 0.0, 0.0, 0.0)
+}
+
+fn NewTrimCanvas() TrimCanvas {
+    const widget = sit.NewCustomWidget("videos-trim-canvas")
+    widget.SetHexpand(true)
+    widget.SetVexpand(true)
+    widget.SetOverflow(.Hidden)
+    const canvas = TrimCanvas {
+        Widget = widget
+        CropChanged = cells.NewSignal<CropChange>()
+        state = cells.NewCell<canvasState>(canvasState {
+            paintable = .None crop = wholeFrame() rotation = 0 cropping = false aspect = 0.0
+            grab = .Nothing grabStart = wholeFrame() accent = accentColor() overlay = 0.0
+        })
+    }
+    const drawn = canvas.Clone()
+    widget.OnDraw(fn(snapshot sit.Snapshot, width i32, height i32) void capture($drawn) {
+        discard width
+        discard height
+        drawn.draw(snapshot)
+    })
+    const themed = canvas.Clone()
+    sinty.OnAccentChanged(widget, fn() void capture($themed) { themed.followAccent() })
+    const drag = sit.NewGestureDrag()
+    const begun = canvas.Clone()
+    discard drag.OnDragBegin(fn(x f64, y f64) void capture($begun, drag) {
+        if !begun.beginDrag(x, y) { discard drag.SetState(.Denied) }
+    })
+    const updated = canvas.Clone()
+    discard drag.OnDragUpdate(fn(x f64, y f64) void capture($updated) { updated.dragTo(x, y, false) })
+    const ended = canvas.Clone()
+    discard drag.OnDragEnd(fn(x f64, y f64) void capture($ended) {
+        ended.dragTo(x, y, true)
+        ended.state.Edit(fn(&state canvasState) void { state.grab = .Nothing })
+    })
+    widget.AddController(drag)
+    const motion = sit.NewEventControllerMotion()
+    const moved = canvas.Clone()
+    discard motion.OnMotion(fn(x f64, y f64) void capture($moved) { moved.updateCursor(x, y) })
+    widget.AddController(motion)
+    canvas
+}

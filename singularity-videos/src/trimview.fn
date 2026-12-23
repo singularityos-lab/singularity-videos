@@ -1,0 +1,954 @@
+package main
+
+import gvariant
+import sinty
+import sinty.cells
+import sinty.collections as collections
+import sinty.i18n as i18n
+import sinty.numeric as num
+import sit
+import sit.gio as gio
+import std.format
+import std.text
+import texts
+import trim
+
+fn thumbnailCount() i32 { 12 }
+
+struct trimParts {
+    ClipLabel sit.Label
+    Timecode sit.Label
+    FrameLabel sit.Label
+    LengthLabel sit.Label
+    PlayButton sit.Button
+    CropButton sit.ToggleButton
+    CutButton sit.Button
+    MarkInButton sit.Button
+    MarkOutButton sit.Button
+    RestoreButton sit.Button
+    EarlierButton sit.Button
+    LaterButton sit.Button
+    RemoveButton sit.Button
+}
+
+struct trimState {
+    modified bool
+    current i32
+    playing bool
+    tick u32
+    seekRetry u32
+    lastSeek i64
+    position i64
+    queue texts.List
+    probing bool
+    probingFirst bool
+}
+
+/// The trim page: the picture with its crop box, the tools, the timeline and the clips.
+struct TrimView {
+    Root sit.Box
+    Edits trim.EditList
+    /// Fires with the reason when a file cannot be opened or played.
+    LoadFailed cells.Signal<String>
+    /// Fires when every added file was looked at.
+    Probed cells.Signal0
+    player GstPlayer
+    canvas TrimCanvas
+    timeline TrimTimeline
+    parts trimParts
+    state cells.Cell<trimState>
+
+    fn Clone(self) TrimView {
+        TrimView {
+            Root = self.Root Edits = self.Edits.Clone() LoadFailed = self.LoadFailed.Clone() Probed = self.Probed.Clone()
+            player = self.player.Clone() canvas = self.canvas.Clone() timeline = self.timeline.Clone()
+            parts = self.parts state = self.state.Clone()
+        }
+    }
+
+    /// Whether something changed since the first clip was opened or exported.
+    fn Modified(self) bool {
+        cells.Read<trimState, bool>(self.state, fn(state trimState) bool { state.modified })
+    }
+
+    fn SetModified(self, modified bool) void {
+        self.state.Edit(fn(&state trimState) void capture(modified) { state.modified = modified })
+    }
+
+    fn HasMedia(self) bool {
+        self.Edits.Size() > 0
+    }
+
+    fn current(self) i32 {
+        cells.Read<trimState, i32>(self.state, fn(state trimState) i32 { state.current })
+    }
+
+    fn setCurrent(self, index i32) void {
+        self.state.Edit(fn(&state trimState) void capture(index) { state.current = index })
+    }
+
+    fn position(self) i64 {
+        cells.Read<trimState, i64>(self.state, fn(state trimState) i64 { state.position })
+    }
+
+    fn setPosition(self, position i64) void {
+        self.state.Edit(fn(&state trimState) void capture(position) { state.position = position })
+    }
+
+    fn playing(self) bool {
+        cells.Read<trimState, bool>(self.state, fn(state trimState) bool { state.playing })
+    }
+
+    fn setPlaying(self, playing bool) void {
+        self.state.Edit(fn(&state trimState) void capture(playing) { state.playing = playing })
+        self.updatePlayIcon()
+    }
+
+    fn probing(self) bool {
+        cells.Read<trimState, bool>(self.state, fn(state trimState) bool { state.probing })
+    }
+
+    /// Starts over with one file.
+    fn OpenFile(self, uri String) void {
+        self.Stop()
+        self.Edits.Reset()
+        self.SetModified(false)
+        self.parts.CropButton.SetActive(false)
+        self.canvas.SetAspect(0.0)
+        self.setCurrent(-1)
+        self.setPosition(0)
+        self.timeline.SetSelected(0)
+        self.timeline.SetMarks(-1, -1)
+        self.queueFile(uri, true)
+    }
+
+    /// Adds a file after the other clips.
+    fn AddFile(self, uri String) void {
+        self.queueFile(uri, false)
+    }
+
+    fn queueFile(self, uri String, first bool) void {
+        self.state.Edit(fn(&state trimState) void capture(uri) { state.queue.Append(uri) })
+        if !self.probing() { self.probeNext(first) }
+    }
+
+    fn probeNext(self, first bool) void {
+        const next = cells.Change<trimState, Option<String>>(self.state, fn(&state trimState) Option<String> {
+            state.probing = state.queue.Len() > 0
+            if !state.probing return .None
+            const uri = state.queue.At(0)
+            state.queue.RemoveAt(0)
+            .Some(uri)
+        })
+        const uri = next else {
+            self.Probed.Emit()
+            return
+        }
+        const page = self.Clone()
+        trim.ProbeClip(uri, fn(result Result<trim.EditClip, String>) void capture($page, uri, first) {
+            match result {
+                Ok(clip): page.addClip(clip, first)
+                Err(problem): page.LoadFailed.Emit(i18n.Fill2(i18n.Tr("Can't open %s: %s"), uriBasename(uri), problem))
+            }
+            page.probeNext(false)
+        })
+    }
+
+    fn addClip(self, clip trim.EditClip, first bool) void {
+        const strip = NewMediaStrip(clip.Uri(), clip.Duration())
+        self.timeline.AttachStrip(clip, strip)
+        strip.Load(thumbnailCount(), clip.HasVideo(), clip.HasAudio())
+        self.state.Edit(fn(&state trimState) void capture(first) { state.probingFirst = first })
+        self.Edits.Add(clip)
+        self.state.Edit(fn(&state trimState) void { state.probingFirst = false })
+        if self.current() < 0 { self.show(0, 0, false) }
+    }
+
+    fn onEdits(self) void {
+        self.state.Edit(fn(&state trimState) void { if !state.probingFirst { state.modified = true } })
+        self.syncLabels()
+        self.syncTools()
+        self.canvas.SetRotation(self.Edits.Rotation())
+        self.canvas.SetCrop(self.Edits.Crop())
+    }
+
+    /// Everything needed to open the same work elsewhere.
+    fn SaveState(self) sinty.Variant {
+        var clips = sinty.NewVariantBuilder("a(sxxa(xx))")
+        var index = 0
+        while index < self.Edits.Size() {
+            const clip = self.Edits.Clip(index) else { break }
+            var cuts = sinty.NewVariantBuilder("a(xx)")
+            clip.Cuts().Each(fn(at i32, cut trim.TimeRange) void capture(&cuts) {
+                discard at
+                cuts.Add(sinty.VariantTuple2(sinty.VariantInt64(cut.Start), sinty.VariantInt64(cut.End)))
+            })
+            var entry = sinty.NewVariantBuilder("(sxxa(xx))")
+            entry.Add(sinty.VariantText(portableUri(clip.Uri())))
+            entry.Add(sinty.VariantInt64(clip.InPoint()))
+            entry.Add(sinty.VariantInt64(clip.OutPoint()))
+            entry.Add(cuts.End())
+            clips.Add(entry.End())
+            index += 1
+        }
+        const crop = self.Edits.Crop()
+        var box = sinty.NewVariantBuilder("(dddd)")
+        box.Add(sinty.VariantDouble(crop.Left))
+        box.Add(sinty.VariantDouble(crop.Top))
+        box.Add(sinty.VariantDouble(crop.Right))
+        box.Add(sinty.VariantDouble(crop.Bottom))
+        var saved = sinty.NewVariantBuilder("(a(sxxa(xx))i(dddd)dbiixxxb)")
+        saved.Add(clips.End())
+        saved.Add(sinty.VariantInt32(self.Edits.Rotation()))
+        saved.Add(box.End())
+        saved.Add(sinty.VariantDouble(self.canvas.Aspect()))
+        saved.Add(sinty.VariantBool(self.parts.CropButton.GetActive()))
+        saved.Add(sinty.VariantInt32(self.timeline.Selected()))
+        saved.Add(sinty.VariantInt32(self.current()))
+        saved.Add(sinty.VariantInt64(self.position()))
+        saved.Add(sinty.VariantInt64(self.timeline.MarkIn()))
+        saved.Add(sinty.VariantInt64(self.timeline.MarkOut()))
+        saved.Add(sinty.VariantBool(self.Modified()))
+        saved.End()
+    }
+
+    /// The files of the clips, as portable paths.
+    fn Files(self) texts.List {
+        var all = texts.NewList()
+        self.Edits.Clips().Each(fn(index i32, clip trim.EditClip) void capture(&all) {
+            discard index
+            all.Append(portableUri(clip.Uri()))
+        })
+        all
+    }
+
+    /// Opens what SaveState described; done runs when the clips are in place.
+    fn RestoreState(self, state sinty.Variant, $done fn() void) void {
+        const clips = state.At(0)
+        var index = 0
+        while index < clips.Len() {
+            const uri = localUri(clips.At(index).At(0).Text())
+            if index == 0 {
+                self.OpenFile(uri)
+            } else {
+                self.AddFile(uri)
+            }
+            index += 1
+        }
+        if !self.probing() {
+            self.finishRestore(state)
+            done()
+            return
+        }
+        const page = self.Clone()
+        const waiting = cells.NewCell<u64>(0)
+        const connected = waiting.Clone()
+        const kept = state.Copy()
+        const id = self.Probed.Connect(fn() void capture($page, $waiting, $kept, $done) {
+            page.Probed.Disconnect(cells.Read<u64, u64>(waiting, fn(id u64) u64 { id }))
+            page.finishRestore(kept)
+            done()
+        })
+        connected.Edit(fn(&slot u64) void capture(id) { slot = id })
+    }
+
+    fn finishRestore(self, state sinty.Variant) void {
+        const clips = state.At(0)
+        var next = 0
+        var index = 0
+        while index < clips.Len() && next < self.Edits.Size() {
+            const saved = clips.At(index)
+            index += 1
+            const clip = self.Edits.Clip(next) else { break }
+            if !text.Equal(clip.Uri(), localUri(saved.At(0).Text())) continue
+            clip.SetTrim(saved.At(1).Int64(), saved.At(2).Int64())
+            clip.ClearCuts()
+            const cuts = saved.At(3)
+            var at = 0
+            while at < cuts.Len() {
+                clip.AddCut(cuts.At(at).At(0).Int64(), cuts.At(at).At(1).Int64())
+                at += 1
+            }
+            next += 1
+        }
+        self.Edits.SetRotation(state.At(1).Int32())
+        const box = state.At(2)
+        self.Edits.SetCrop(trim.NewCropBox(box.At(0).Double(), box.At(1).Double(), box.At(2).Double(), box.At(3).Double()))
+        self.canvas.SetAspect(state.At(3).Double())
+        self.parts.CropButton.SetActive(state.At(4).Bool())
+        self.Edits.NotifyChanged()
+        self.SetModified(state.At(10).Bool())
+        const current = state.At(6).Int32()
+        if current >= 0 && current < self.Edits.Size() {
+            self.setCurrent(-1)
+            self.show(current, state.At(7).Int64(), false)
+        }
+        const selected = state.At(5).Int32()
+        if selected >= 0 && selected < self.Edits.Size() { self.timeline.SetSelected(selected) }
+        self.timeline.SetMarks(state.At(8).Int64(), state.At(9).Int64())
+        self.syncTools()
+    }
+
+    /// Asks for more clips.
+    fn AddClipsDialog(self) void {
+        const root = self.Root.GetRoot() else { return }
+        const window = root.AsWindow() else { return }
+        const page = self.Clone()
+        chooseMediaFiles(window, i18n.Tr("Add Clips"), i18n.Tr("Add"), fn(uri String) void capture($page) { page.AddFile(uri) })
+    }
+
+    fn Stop(self) void {
+        self.setPlaying(false)
+        self.player.Pause()
+    }
+
+    fn Shutdown(self) void {
+        self.Stop()
+        self.player.Close()
+    }
+
+    fn selectedClip(self) Option<trim.EditClip> {
+        self.Edits.Clip(self.timeline.Selected())
+    }
+
+    fn currentClip(self) Option<trim.EditClip> {
+        self.Edits.Clip(self.current())
+    }
+
+    fn show(self, index i32, local i64, play bool) void {
+        const clip = self.Edits.Clip(index) else { return }
+        self.timeline.SetSelected(index)
+        self.setPosition(local)
+        self.timeline.SetPlayhead(index, local)
+        if index == self.current() {
+            self.player.SeekTime(local)
+            if play { self.player.Play() }
+        } else {
+            self.setCurrent(index)
+            self.player.OpenPaused(clip.Uri())
+            self.retrySeek(local, play)
+        }
+        self.syncLabels()
+        self.syncTools()
+    }
+
+    fn setRetry(self, source u32) u32 {
+        cells.Change<trimState, u32>(self.state, fn(&state trimState) u32 capture(source) { replace state.seekRetry with source })
+    }
+
+    /// Seeks as soon as the pipeline knows its duration.
+    fn retrySeek(self, local i64, play bool) void {
+        const previous = self.setRetry(0)
+        if previous != 0 { discard sit.RemoveSource(previous) }
+        const page = self.Clone()
+        const attempts = cells.NewCell<i32>(0)
+        const source = sit.AddTimeout(sit.PriorityDefault(), 50, $fn() bool capture($page, $attempts, local, play) {
+            if page.player.Duration() > 0 {
+                page.player.SeekTime(local)
+                if play { page.player.Play() }
+                discard page.setRetry(0)
+                return false
+            }
+            const tried = cells.Change<i32, i32>(attempts, fn(&count i32) i32 {
+                count += 1
+                count
+            })
+            if tried <= 100 return true
+            discard page.setRetry(0)
+            false
+        })
+        discard self.setRetry(source)
+    }
+
+    fn onScrub(self, scrub TimelineScrub) void {
+        if self.playing() { self.Stop() }
+        self.setPosition(scrub.Local)
+        if scrub.Clip != self.current() {
+            self.show(scrub.Clip, scrub.Local, false)
+            return
+        }
+        const now = gio.GetMonotonicTime()
+        const last = cells.Read<trimState, i64>(self.state, fn(state trimState) i64 { state.lastSeek })
+        if !scrub.Final && now - last < 40000 {
+            self.syncLabels()
+            return
+        }
+        self.state.Edit(fn(&state trimState) void capture(now) { state.lastSeek = now })
+        self.player.SeekTime(scrub.Local)
+        self.syncLabels()
+        self.syncTools()
+    }
+
+    fn tick(self) void {
+        if !self.playing() || cells.Read<trimState, bool>(self.state, fn(state trimState) bool { state.seekRetry != 0 }) return
+        const clip = self.currentClip() else { return }
+        var position = self.player.Position()
+        match clip.CutAt(position) {
+            Some(cut): {
+                self.player.SeekTime(cut.End)
+                position = cut.End
+            }
+            None: {}
+        }
+        if position < clip.InPoint() {
+            self.player.SeekTime(clip.InPoint())
+            position = clip.InPoint()
+        }
+        if position >= clip.OutPoint() - clip.FrameDuration() / 2 {
+            self.onClipEnd()
+            return
+        }
+        self.setPosition(position)
+        self.timeline.SetPlayhead(self.current(), position)
+        self.syncLabels()
+    }
+
+    fn onClipEnd(self) void {
+        if !self.playing() return
+        var index = self.current() + 1
+        while index < self.Edits.Size() {
+            const next = self.Edits.Clip(index) else { break }
+            const kept = next.KeptRanges()
+            if kept.Len() > 0 {
+                self.show(index, collections.At<trim.TimeRange>(kept, 0).Start, true)
+                return
+            }
+            index += 1
+        }
+        self.Stop()
+        const clip = self.currentClip() else { return }
+        self.setPosition(clip.OutPoint())
+        self.player.SeekTime(clip.Snap(clip.OutPoint() - clip.FrameDuration()))
+        self.timeline.SetPlayhead(self.current(), clip.OutPoint())
+        self.syncLabels()
+    }
+
+    /// Plays what is kept from the playhead on, or from the start when the playhead is at the end.
+    fn TogglePlay(self) void {
+        const clip = self.currentClip() else { return }
+        if self.playing() {
+            self.Stop()
+            return
+        }
+        const position = self.player.Position()
+        const next = clip.NextKept(position)
+        if next < 0 || position >= clip.OutPoint() - clip.FrameDuration() {
+            var index = 0
+            while index < self.Edits.Size() {
+                const candidate = self.Edits.Clip(index) else { return }
+                const kept = candidate.KeptRanges()
+                if kept.Len() > 0 {
+                    self.setPlaying(true)
+                    self.show(index, collections.At<trim.TimeRange>(kept, 0).Start, true)
+                    return
+                }
+                index += 1
+            }
+            return
+        }
+        if next != position { self.player.SeekTime(next) }
+        self.setPlaying(true)
+        self.player.Play()
+    }
+
+    fn moveTo(self, target i64) void {
+        self.setPosition(target)
+        self.player.SeekTime(target)
+        self.timeline.SetPlayhead(self.current(), target)
+        self.syncLabels()
+    }
+
+    fn StepFrames(self, frames i32) void {
+        const clip = self.currentClip() else { return }
+        self.Stop()
+        const length = clip.FrameDuration()
+        const target = clip.Snap(clip.Snap(self.position()) + i64.From(frames) * length)
+        const last = clip.Duration() - length
+        self.moveTo(boundedTime(target, 0, if last > 0 { last } else { 0 }))
+        self.syncTools()
+    }
+
+    fn SeekBy(self, change i64) void {
+        const clip = self.currentClip() else { return }
+        self.moveTo(clip.Snap(boundedTime(self.position() + change, 0, clip.Duration())))
+    }
+
+    fn GoToEdge(self, end bool) void {
+        const clip = self.selectedClip() else { return }
+        const target = if end { clip.Snap(clip.OutPoint() - clip.FrameDuration()) } else { clip.InPoint() }
+        const selected = self.timeline.Selected()
+        self.onScrub(TimelineScrub { Clip = selected Local = target Final = true })
+        self.timeline.SetPlayhead(selected, self.position())
+    }
+
+    fn SetStart(self) void {
+        const clip = self.selectedClip() else { return }
+        const time = clip.Snap(self.position())
+        if time >= clip.OutPoint() return
+        clip.SetTrim(time, clip.OutPoint())
+        self.Edits.NotifyChanged()
+    }
+
+    fn SetEnd(self) void {
+        const clip = self.selectedClip() else { return }
+        const time = clip.Snap(self.position())
+        if time <= clip.InPoint() return
+        clip.SetTrim(clip.InPoint(), time)
+        self.Edits.NotifyChanged()
+    }
+
+    fn MarkIn(self) void {
+        const clip = self.selectedClip() else { return }
+        const start = clip.Snap(self.position())
+        const end = self.timeline.MarkOut()
+        self.timeline.SetMarks(start, if end <= start { -1 } else { end })
+        self.syncTools()
+    }
+
+    fn MarkOut(self) void {
+        const clip = self.selectedClip() else { return }
+        const end = clip.Snap(self.position())
+        const start = self.timeline.MarkIn()
+        self.timeline.SetMarks(if start < 0 || start >= end { clip.InPoint() } else { start }, end)
+        self.syncTools()
+    }
+
+    /// Takes the marked range out of the clip.
+    fn CutSelection(self) void {
+        const clip = self.selectedClip() else { return }
+        const start = self.timeline.MarkIn()
+        const end = self.timeline.MarkOut()
+        if start < 0 || end <= start return
+        clip.AddCut(start, end)
+        self.timeline.SetMarks(-1, -1)
+        self.Edits.NotifyChanged()
+    }
+
+    /// Puts back the removed part under the playhead.
+    fn RestoreCut(self) void {
+        const clip = self.selectedClip() else { return }
+        if clip.RemoveCutAt(self.position()) { self.Edits.NotifyChanged() }
+    }
+
+    fn Rotate(self, turns i32) void {
+        self.Edits.RotateBy(turns)
+        const aspect = self.canvas.Aspect()
+        if aspect > 0.0 { self.canvas.SetAspect(1.0 / aspect) }
+    }
+
+    /// Sets the crop ratio by its menu name: reset, free, original, or two numbers such as 16:9.
+    fn SetRatio(self, name String) void {
+        if name == "reset" {
+            self.canvas.SetAspect(0.0)
+            self.Edits.SetCrop(wholeFrame())
+            return
+        }
+        if name == "free" {
+            self.canvas.SetAspect(0.0)
+            self.parts.CropButton.SetActive(true)
+            return
+        }
+        const source = self.Edits.SourceSize()
+        const size = if source.Width <= 0 || source.Height <= 0 { self.canvas.FrameSize() } else { source }
+        const turned = trim.RotatedSize(size.Width, size.Height, self.Edits.Rotation())
+        const aspect = ratioOf(name, turned)
+        self.canvas.SetAspect(aspect)
+        self.Edits.SetCrop(trim.CropWithAspect(aspect, turned.Width, turned.Height))
+        self.parts.CropButton.SetActive(true)
+    }
+
+    fn MoveSelected(self, change i32) void {
+        const index = self.timeline.Selected()
+        if !self.Edits.Move(index, index + change) return
+        self.timeline.SetSelected(index + change)
+        const current = self.current()
+        if current == index { self.setCurrent(index + change) }
+        if current == index + change { self.setCurrent(index) }
+        self.syncTools()
+    }
+
+    fn RemoveSelected(self) void {
+        const index = self.timeline.Selected()
+        if self.Edits.Size() <= 1 return
+        const clip = self.Edits.Clip(index) else { return }
+        self.timeline.DetachStrip(clip)
+        self.Edits.RemoveAt(index)
+        const nearest = num.MinInt(index, self.Edits.Size() - 1)
+        const current = self.current()
+        if current == index {
+            self.setCurrent(-1)
+            self.show(nearest, 0, false)
+        }
+        if current > index { self.setCurrent(current - 1) }
+        self.timeline.SetSelected(nearest)
+        self.syncTools()
+    }
+
+    fn updatePlayIcon(self) void {
+        const playing = self.playing()
+        self.parts.PlayButton.SetIconName(if playing { "media-playback-pause-symbolic" } else { "media-playback-start-symbolic" })
+        self.parts.PlayButton.SetTooltipText(if playing { i18n.Tr("Pause (Space)") } else { i18n.Tr("Play (Space)") })
+    }
+
+    fn syncLabels(self) void {
+        const index = self.current()
+        const count = self.Edits.Size()
+        const clip = self.Edits.Clip(index) else {
+            self.parts.ClipLabel.SetLabel("")
+            self.parts.LengthLabel.SetLabel("")
+            self.parts.Timecode.SetLabel(trim.FormatTimecode(0))
+            self.parts.FrameLabel.SetLabel("")
+            return
+        }
+        const name = clip.DisplayName()
+        self.parts.ClipLabel.SetLabel(if count > 1 { i18n.Fill3(i18n.Tr("Clip %d of %d: %s"), format.I32(index + 1), format.I32(count), name) } else { name })
+        self.parts.LengthLabel.SetLabel(i18n.Fill1(i18n.Tr("Result %s"), trim.FormatTimecode(self.Edits.OutputDuration())))
+        const position = self.position()
+        self.parts.Timecode.SetLabel(trim.FormatTimecode(position))
+        self.parts.FrameLabel.SetLabel(i18n.Fill1(i18n.Tr("Frame %lld"), format.I64(clip.FrameAt(position))))
+    }
+
+    fn syncTools(self) void {
+        const start = self.timeline.MarkIn()
+        const end = self.timeline.MarkOut()
+        const selected = self.timeline.Selected()
+        const count = self.Edits.Size()
+        const found = self.selectedClip()
+        const present = found.IsSome()
+        const removed = match found {
+            Some(clip): clip.CutAt(self.position()).IsSome()
+            None: false
+        }
+        self.parts.CutButton.SetSensitive(present && start >= 0 && end > start)
+        self.parts.RestoreButton.SetSensitive(removed)
+        self.parts.EarlierButton.SetSensitive(selected > 0)
+        self.parts.LaterButton.SetSensitive(selected < count - 1)
+        self.parts.RemoveButton.SetSensitive(count > 1)
+        setChecked(self.parts.MarkInButton, present && start >= 0)
+        setChecked(self.parts.MarkOutButton, present && end >= 0)
+    }
+
+    fn onKey(self, key u32, modifiers u32) bool {
+        if modifiers & (sit.ModifierTypeControlMask() | sit.ModifierTypeAltMask() | sit.ModifierTypeSuperMask()) != 0 return false
+        const shift = modifiers & sit.ModifierTypeShiftMask() != 0
+        if key == sit.Keyspace() || key == sit.KeyKP_Space() {
+            self.TogglePlay()
+            return true
+        }
+        if key == sit.KeyLeft() || key == sit.KeyRight() {
+            const way = if key == sit.KeyLeft() { -1 } else { 1 }
+            if shift {
+                self.SeekBy(i64.From(way) * trim.SecondNs())
+            } else {
+                self.StepFrames(way)
+            }
+            return true
+        }
+        if key == sit.Keycomma() || key == sit.Keyperiod() {
+            self.StepFrames(if key == sit.Keycomma() { -1 } else { 1 })
+            return true
+        }
+        if key == sit.Keyi() || key == sit.KeyI() {
+            self.MarkIn()
+            return true
+        }
+        if key == sit.Keyo() || key == sit.KeyO() {
+            self.MarkOut()
+            return true
+        }
+        if key == sit.Keybracketleft() {
+            self.SetStart()
+            return true
+        }
+        if key == sit.Keybracketright() {
+            self.SetEnd()
+            return true
+        }
+        if key == sit.KeyDelete() || key == sit.KeyBackSpace() {
+            self.CutSelection()
+            return true
+        }
+        if key == sit.KeyHome() || key == sit.KeyEnd() {
+            self.GoToEdge(key == sit.KeyEnd())
+            return true
+        }
+        if key == sit.Keyc() || key == sit.KeyC() {
+            self.parts.CropButton.SetActive(!self.parts.CropButton.GetActive())
+            return true
+        }
+        false
+    }
+}
+
+fn boundedTime(time i64, low i64, high i64) i64 {
+    if time < low return low
+    if time > high return high
+    time
+}
+
+/// Width over height of a named ratio.
+fn ratioOf(name String, frame trim.PixelSize) f64 {
+    if name == "original" return f64.From(frame.Width) / f64.From(frame.Height)
+    const sides = texts.Split(name, 58)
+    if sides.Len() != 2 return 1.0
+    const wide = num.ParseReal(sides.At(0)) else { return 1.0 }
+    const tall = num.ParseReal(sides.At(1)) else { return 1.0 }
+    wide / tall
+}
+
+fn setChecked(widget sit.Widget, checked bool) void {
+    if checked {
+        widget.SetStateFlags(sit.StateFlagsChecked(), false)
+    } else {
+        widget.UnsetStateFlags(sit.StateFlagsChecked())
+    }
+}
+
+/// The path of a local file as it is written into moved state, with the home folder left out.
+fn portableUri(uri String) String {
+    const path = gio.FileUriPath(uri) else { return text.Copy(uri) }
+    sinty.MigrationPortablePath(path)
+}
+
+/// The address of a file in moved state.
+fn localUri(portable String) String {
+    if text.Contains(portable, "://") return text.Copy(portable)
+    gio.LocalFileUri(sinty.MigrationLocalPath(portable))
+}
+
+fn aspectMenu() sit.Menu {
+    const menu = sit.NewMenu()
+    const ratios = sit.NewMenu()
+    addRatio(ratios, i18n.Tr("Free"), "free")
+    addRatio(ratios, i18n.Tr("Original"), "original")
+    addRatio(ratios, i18n.Tr("Widescreen 16:9"), "16:9")
+    addRatio(ratios, i18n.Tr("Standard 4:3"), "4:3")
+    addRatio(ratios, i18n.Tr("Square 1:1"), "1:1")
+    addRatio(ratios, i18n.Tr("Portrait 4:5"), "4:5")
+    addRatio(ratios, i18n.Tr("Vertical 9:16"), "9:16")
+    menu.AppendSection(.None, ratios)
+    const reset = sit.NewMenu()
+    addRatio(reset, i18n.Tr("Reset Crop"), "reset")
+    menu.AppendSection(.None, reset)
+    menu
+}
+
+fn addRatio(menu sit.Menu, label String, name String) void {
+    const item = sit.NewMenuItem(.Some(label), .None)
+    item.SetActionAndTargetValue(.Some("trim.ratio"), .Some(gvariant.String(name)))
+    menu.AppendItem(item)
+}
+
+struct viewerStrip {
+    Root sit.Box
+    Play sit.Button
+    Timecode sit.Label
+    Frame sit.Label
+    MarkIn sit.Button
+    MarkOut sit.Button
+    Cut sit.Button
+    Restore sit.Button
+    Crop sit.ToggleButton
+    Start sit.Button
+    Back sit.Button
+    Next sit.Button
+    End sit.Button
+    From sit.Button
+    To sit.Button
+    Left sit.Button
+    Right sit.Button
+}
+
+fn newViewerStrip() viewerStrip {
+    const bar = sinty.NewControlStrip(6, 6)
+    bar.Box.AddCssClass("videos-trim-strip")
+    const nav = bar.AddGroup()
+    const start = bar.AddIconButton("media-skip-backward-symbolic", i18n.Tr("Clip Start (Home)"), .Some(nav))
+    const back = bar.AddIconButton("media-seek-backward-symbolic", i18n.Tr("Previous Frame (Left)"), .Some(nav))
+    const play = bar.AddIconButton("media-playback-start-symbolic", i18n.Tr("Play (Space)"), .Some(nav))
+    const next = bar.AddIconButton("media-seek-forward-symbolic", i18n.Tr("Next Frame (Right)"), .Some(nav))
+    const end = bar.AddIconButton("media-skip-forward-symbolic", i18n.Tr("Clip End (End)"), .Some(nav))
+    const timecode = bar.AddNumericLabel()
+    timecode.SetLabel(trim.FormatTimecode(0))
+    timecode.AddCssClass("videos-trim-timecode")
+    const frameLabel = bar.AddNumericLabel()
+    frameLabel.AddCssClass("dim-label")
+    bar.AddSeparator()
+    const range = bar.AddGroup()
+    const from = bar.AddIconButton("videos-trim-start-symbolic", i18n.Tr("Start Here ([)"), .Some(range))
+    const to = bar.AddIconButton("videos-trim-end-symbolic", i18n.Tr("End Here (])"), .Some(range))
+    bar.AddSeparator()
+    const marks = bar.AddGroup()
+    const markIn = bar.AddIconButton("videos-mark-in-symbolic", i18n.Tr("Mark In (I)"), .Some(marks))
+    const markOut = bar.AddIconButton("videos-mark-out-symbolic", i18n.Tr("Mark Out (O)"), .Some(marks))
+    const cut = bar.AddIconButton("edit-cut-symbolic", i18n.Tr("Cut Selection (Delete)"), .Some(marks))
+    const restore = bar.AddIconButton("videos-restore-cut-symbolic", i18n.Tr("Restore Removed Part"), .Some(marks))
+    bar.AddSpacer()
+    const frame = bar.AddGroup()
+    const crop = bar.AddIconToggle("singularity-markup-crop-symbolic", i18n.Tr("Crop (C)"), .Some(frame))
+    const aspect = bar.AddIconMenu("videos-aspect-ratio-symbolic", i18n.Tr("Crop Ratio"), aspectMenu(), .Some(frame))
+    aspect.SetDirection(.Up)
+    const left = bar.AddIconButton("object-rotate-left-symbolic", i18n.Tr("Rotate Left"), .Some(frame))
+    const right = bar.AddIconButton("object-rotate-right-symbolic", i18n.Tr("Rotate Right"), .Some(frame))
+    viewerStrip {
+        Root = bar.Box Play = play Timecode = timecode Frame = frameLabel MarkIn = markIn MarkOut = markOut Cut = cut Restore = restore
+        Crop = crop Start = start Back = back Next = next End = end From = from To = to Left = left Right = right
+    }
+}
+
+struct clipStrip {
+    Root sit.Box
+    Clip sit.Label
+    Length sit.Label
+    Add sit.Button
+    Earlier sit.Button
+    Later sit.Button
+    Remove sit.Button
+}
+
+fn newClipStrip() clipStrip {
+    const bar = sinty.NewControlStrip(6, 8)
+    bar.Box.AddCssClass("videos-trim-strip")
+    const clip = sit.NewLabel("")
+    clip.SetXalign(0.0)
+    clip.SetEllipsize(.Middle)
+    clip.SetHexpand(true)
+    clip.AddCssClass("videos-trim-clip")
+    bar.Box.Append(clip)
+    const length = bar.AddNumericLabel()
+    length.AddCssClass("dim-label")
+    bar.AddSeparator()
+    const clips = bar.AddGroup()
+    const add = bar.AddIconButton("list-add-symbolic", i18n.Tr("Add Clips"), .Some(clips))
+    const earlier = bar.AddIconButton("go-previous-symbolic", i18n.Tr("Move Clip Earlier"), .Some(clips))
+    const later = bar.AddIconButton("go-next-symbolic", i18n.Tr("Move Clip Later"), .Some(clips))
+    const remove = bar.AddIconButton("user-trash-symbolic", i18n.Tr("Remove Clip"), .Some(clips))
+    clipStrip { Root = bar.Box Clip = clip Length = length Add = add Earlier = earlier Later = later Remove = remove }
+}
+
+/// Runs a tool of the page when its button is pressed.
+fn onPress(button sit.Button, page TrimView, $run fn(TrimView) void) void {
+    const pressed = page.Clone()
+    discard button.OnClicked(fn() void capture($pressed, $run) { run(pressed) })
+}
+
+fn NewTrimView() TrimView {
+    const root = sit.NewBox(.Vertical, 0)
+    root.AddCssClass("videos-trim")
+    root.SetFocusable(true)
+    const viewer = newViewerStrip()
+    const clips = newClipStrip()
+    const edits = trim.NewEditList()
+    const page = TrimView {
+        Root = root
+        Edits = edits
+        LoadFailed = cells.NewSignal<String>()
+        Probed = cells.NewSignal0()
+        player = NewGstPlayer()
+        canvas = NewTrimCanvas()
+        timeline = NewTrimTimeline(edits)
+        parts = trimParts {
+            ClipLabel = clips.Clip Timecode = viewer.Timecode FrameLabel = viewer.Frame LengthLabel = clips.Length
+            PlayButton = viewer.Play CropButton = viewer.Crop CutButton = viewer.Cut MarkInButton = viewer.MarkIn
+            MarkOutButton = viewer.MarkOut RestoreButton = viewer.Restore EarlierButton = clips.Earlier
+            LaterButton = clips.Later RemoveButton = clips.Remove
+        }
+        state = cells.NewCell<trimState>(trimState {
+            modified = false current = -1 playing = false tick = 0 seekRetry = 0 lastSeek = 0 position = 0
+            queue = texts.NewList() probing = false probingFirst = false
+        })
+    }
+    match page.player.Paintable() {
+        Some(paintable): page.canvas.SetPaintable(paintable)
+        None: {}
+    }
+    root.Append(page.canvas.Widget)
+    root.Append(viewer.Root)
+    page.timeline.Widget.SetMarginStart(12)
+    page.timeline.Widget.SetMarginEnd(12)
+    root.Append(page.timeline.Widget)
+    root.Append(clips.Root)
+    connectTrimTools(page, viewer, clips)
+    connectTrimSignals(page)
+    page.syncTools()
+    page
+}
+
+fn connectTrimTools(page TrimView, viewer viewerStrip, clips clipStrip) void {
+    onPress(viewer.Start, page, fn(page TrimView) void { page.GoToEdge(false) })
+    onPress(viewer.Back, page, fn(page TrimView) void { page.StepFrames(-1) })
+    onPress(viewer.Play, page, fn(page TrimView) void { page.TogglePlay() })
+    onPress(viewer.Next, page, fn(page TrimView) void { page.StepFrames(1) })
+    onPress(viewer.End, page, fn(page TrimView) void { page.GoToEdge(true) })
+    onPress(viewer.From, page, fn(page TrimView) void { page.SetStart() })
+    onPress(viewer.To, page, fn(page TrimView) void { page.SetEnd() })
+    onPress(viewer.MarkIn, page, fn(page TrimView) void { page.MarkIn() })
+    onPress(viewer.MarkOut, page, fn(page TrimView) void { page.MarkOut() })
+    onPress(viewer.Cut, page, fn(page TrimView) void { page.CutSelection() })
+    onPress(viewer.Restore, page, fn(page TrimView) void { page.RestoreCut() })
+    onPress(viewer.Left, page, fn(page TrimView) void { page.Rotate(-1) })
+    onPress(viewer.Right, page, fn(page TrimView) void { page.Rotate(1) })
+    onPress(clips.Add, page, fn(page TrimView) void { page.AddClipsDialog() })
+    onPress(clips.Earlier, page, fn(page TrimView) void { page.MoveSelected(-1) })
+    onPress(clips.Later, page, fn(page TrimView) void { page.MoveSelected(1) })
+    onPress(clips.Remove, page, fn(page TrimView) void { page.RemoveSelected() })
+    const cropped = page.canvas.Clone()
+    const toggle = viewer.Crop
+    discard toggle.OnToggled(fn() void capture($cropped, toggle) { cropped.SetCropMode(toggle.GetActive()) })
+    const group = sit.NewActionGroup()
+    const ratio = sit.NewSimpleAction("ratio", .Some("s"))
+    const chosen = page.Clone()
+    discard ratio.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen) {
+        const name = value else { return }
+        chosen.SetRatio(name.Text())
+    })
+    group.AddAction(ratio)
+    page.Root.InsertActionGroup("trim", group)
+}
+
+fn connectTrimSignals(page TrimView) void {
+    const played = page.Clone()
+    discard page.player.Events.Connect(fn(event PlayerEvent) void capture($played) {
+        match event {
+            Finished: played.onClipEnd()
+            Failed(message): played.LoadFailed.Emit(message)
+            TracksChanged: {}
+        }
+    })
+    const cropped = page.Edits.Clone()
+    discard page.canvas.CropChanged.Connect(fn(change CropChange) void capture($cropped) { if change.Final { cropped.SetCrop(change.Box) } })
+    const scrubbed = page.Clone()
+    discard page.timeline.Scrub.Connect(fn(scrub TimelineScrub) void capture($scrubbed) { scrubbed.onScrub(scrub) })
+    const selected = page.Clone()
+    discard page.timeline.ClipSelected.Connect(fn(index i32) void capture($selected) {
+        discard index
+        selected.timeline.SetMarks(-1, -1)
+        selected.syncTools()
+    })
+    const trimmed = page.Clone()
+    discard page.timeline.TrimChanged.Connect(fn(index i32) void capture($trimmed) {
+        discard index
+        trimmed.syncLabels()
+    })
+    const changed = page.Clone()
+    discard page.Edits.OnChanged(fn() void capture($changed) { changed.onEdits() })
+    const keys = sit.NewEventControllerKey()
+    keys.SetPropagationPhase(.Capture)
+    const pressed = page.Clone()
+    discard keys.OnKeyPressed(fn(key u32, code u32, modifiers u32) bool capture($pressed) {
+        discard code
+        pressed.onKey(key, modifiers)
+    })
+    page.Root.AddController(keys)
+    const ticking = page.Clone()
+    const tick = sit.AddTimeout(sit.PriorityDefault(), 33, $fn() bool capture($ticking) {
+        ticking.tick()
+        true
+    })
+    page.state.Edit(fn(&state trimState) void capture(tick) { state.tick = tick })
+    const gone = page.Clone()
+    discard page.Root.OnDestroy(fn() void capture($gone) {
+        const source = cells.Change<trimState, u32>(gone.state, fn(&state trimState) u32 { replace state.tick with 0 })
+        if source != 0 { discard sit.RemoveSource(source) }
+    })
+}

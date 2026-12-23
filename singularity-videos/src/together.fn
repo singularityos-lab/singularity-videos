@@ -1,0 +1,283 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.i18n as i18n
+import sinty.mediasources as sources
+import sinty.services as services
+import sit
+import std.format
+import std.text
+import texts
+
+methods PlayerWindow {
+    fn together(self) Option<services.CollabPlayTogether> {
+        cells.Read<windowState, Option<services.CollabPlayTogether>>(self.state, fn(state windowState) Option<services.CollabPlayTogether> { copiedTogether(state.together) })
+    }
+
+    fn pendingTogether(self) Option<services.CollabPlayTogether> {
+        cells.Read<windowState, Option<services.CollabPlayTogether>>(self.state, fn(state windowState) Option<services.CollabPlayTogether> { copiedTogether(state.pendingTogether) })
+    }
+
+    fn isTogether(self, session services.CollabPlayTogether) bool {
+        const id = session.Id
+        const current = self.together() else { return false }
+        current.Id == id
+    }
+
+    fn showShareMenu(self) void {
+        const menu = self.App.BubbleContextMenu(self.bubbles.Share)
+        const app = self.App
+        menu.AddItem(i18n.Tr("Share…"), "singularity-share-symbolic", fn() void capture(app) { app.RunCommand("share") })
+        match self.together() {
+            Some(session): self.addTogetherItems(menu, session.Hosting())
+            None: {
+                if self.shareableUri() != "" {
+                    const hosted = self.Clone()
+                    menu.AddItem(i18n.Tr("Watch Together…"), "system-users-symbolic", fn() void capture($hosted) { hosted.startTogether(false) })
+                    const viewing = self.Clone()
+                    menu.AddItem(i18n.Tr("Watch Together to View…"), "system-users-symbolic", fn() void capture($viewing) { viewing.startTogether(true) })
+                }
+            }
+        }
+        menu.Popup()
+    }
+
+    fn addTogetherItems(self, menu sinty.ContextMenu, hosting bool) void {
+        if hosting {
+            const inviting = self.Clone()
+            menu.AddItem(i18n.Tr("Invite More People…"), "system-users-symbolic", fn() void capture($inviting) { inviting.inviteTogether() })
+        }
+        const stopping = self.Clone()
+        menu.AddItem(i18n.Tr("Stop Watching Together"), "process-stop-symbolic", fn() void capture($stopping) { stopping.stopTogether() })
+    }
+
+    fn showPeopleMenu(self) void {
+        const session = self.together() else { return }
+        const menu = self.App.BubbleContextMenu(self.bubbles.Together)
+        self.addTogetherItems(menu, session.Hosting())
+        menu.Popup()
+    }
+
+    /// The address other people can open too, or nothing when the video plays only here.
+    fn shareableUri(self) String {
+        const stream = cells.Read<windowState, String>(self.state, fn(state windowState) String { text.Copy(state.streamUri) })
+        const uri = self.uri()
+        const item = self.streamItem() else {
+            return if text.StartsWith(uri, "file://") || services.CollabIsRemoteUri(uri) { uri } else { "" }
+        }
+        if services.CollabIsRemoteUri(item.ExternalUrl) && text.Equal(item.ExternalUrl, stream) { return stream }
+        ""
+    }
+
+    fn startTogether(self, viewOnly bool) void {
+        const uri = self.shareableUri()
+        if uri == "" return
+        const name = cells.Peek<sources.MediaItem, String>(self.streamItem(), uriBasename(uri), fn(item sources.MediaItem) String { text.Copy(item.Title) })
+        const session = services.NewCollabPlayTogether("Video", name, true)
+        const problem = session.SetMedia(uri, name)
+        if problem != "" {
+            self.notice(problem)
+            return
+        }
+        session.Report(self.Playing(), self.Player.Position() / 1000000, self.Player.Rate())
+        self.state.Edit(fn(&state windowState) void capture($session, viewOnly) {
+            state.pendingTogether = .Some(session)
+            state.togetherViewOnly = viewOnly
+        })
+        self.inviteTogether()
+    }
+
+    fn inviteTogether(self) void {
+        const session = self.invitable() else { return }
+        const viewOnly = cells.Read<windowState, bool>(self.state, fn(state windowState) bool { state.togetherViewOnly })
+        const person = self.Clone()
+        const asked = session.Clone()
+        const linked = self.Clone()
+        const shared = session.Clone()
+        const anchor = self.bubbles.Share
+        const link = fn() void capture($linked, $shared, anchor, viewOnly) {
+            const joining = linked.Clone()
+            const offered = shared.Clone()
+            shared.Session.CreateLink(viewOnly, fn(address String, problem String) void capture($joining, $offered, anchor) {
+                if problem != "" {
+                    sit.Warning("videos", "together: " + problem)
+                    return
+                }
+                services.CollabShowLink(anchor, address)
+                joining.keepPending(offered)
+            })
+        }
+        services.CollabPick(anchor, true, fn(picked services.CollabPerson) void capture($person, $asked, viewOnly) {
+            const joining = person.Clone()
+            const offered = asked.Clone()
+            asked.Session.ShareWith(picked, viewOnly, fn(problem String) void capture($joining, $offered) {
+                if problem != "" {
+                    sit.Warning("videos", "together: " + problem)
+                    return
+                }
+                joining.keepPending(offered)
+            })
+        }, .Some($link))
+    }
+
+    fn invitable(self) Option<services.CollabPlayTogether> {
+        const running = self.together() else { return self.pendingTogether() }
+        .Some(running)
+    }
+
+    fn keepPending(self, session services.CollabPlayTogether) void {
+        if self.together().IsSome() { return }
+        self.state.Edit(fn(&state windowState) void { state.pendingTogether = .None })
+        self.AttachTogether(session)
+    }
+
+    /// Follows a session: the player goes where the others are.
+    fn AttachTogether(self, session services.CollabPlayTogether) void {
+        self.stopTogether()
+        const kept = session.Clone()
+        self.state.Edit(fn(&state windowState) void capture($kept) { state.together = .Some(kept) })
+        const joined = self.Clone()
+        discard session.Session.ConnectPersonJoined(fn(name String) void capture($joined) {
+            discard name
+            joined.updateTogetherLabel()
+        })
+        const left = self.Clone()
+        discard session.Session.ConnectPersonLeft(fn(name String) void capture($left) {
+            discard name
+            left.updateTogetherLabel()
+        })
+        const moved = self.Clone()
+        const moving = session.Clone()
+        discard session.ConnectRemoteState(fn(state services.CollabPlayback) void capture($moved, $moving) {
+            discard state
+            if moved.isTogether(moving) { moved.applyShared() }
+        })
+        const changed = self.Clone()
+        const changing = session.Clone()
+        discard session.ConnectMediaChanged(fn() void capture($changed, $changing) {
+            if changed.isTogether(changing) && !changing.Hosting() { changed.loadSharedMedia() }
+        })
+        const ended = self.Clone()
+        const ending = session.Clone()
+        discard session.ConnectEnded(fn() void capture($ended, $ending) { if ended.isTogether(ending) { ended.dropTogether() } })
+        const ticking = self.Clone()
+        const timer = sit.AddTimeoutSeconds(sit.PriorityDefault(), 5, fn() bool capture($ticking) {
+            ticking.applyShared()
+            true
+        })
+        self.state.Edit(fn(&state windowState) void capture(timer) { state.togetherTimer = timer })
+        self.updateTogetherLabel()
+        if !session.Hosting() { self.loadSharedMedia() }
+    }
+
+    fn loadSharedMedia(self) void {
+        const session = self.together() else { return }
+        if !session.HasMedia() { return }
+        const serial = cells.Change<windowState, i32>(self.state, fn(&state windowState) i32 {
+            state.togetherSerial += 1
+            state.togetherSerial
+        })
+        self.bubbles.Together.SetLabel(i18n.Tr("Getting the Video…"))
+        self.bubbles.Together.SetVisible(true)
+        const window = self.Clone()
+        const asked = session.Clone()
+        discard session.FetchMedia(fn(uri String, problem Option<services.CollabFileProblem>) void capture($window, $asked, serial) {
+            const newest = cells.Read<windowState, i32>(window.state, fn(state windowState) i32 { state.togetherSerial })
+            if serial != newest || !window.isTogether(asked) { return }
+            const message = cells.Peek<services.CollabFileProblem, String>(problem, "", fn(failure services.CollabFileProblem) String { text.Copy(failure.Message) })
+            if problem.IsSome() {
+                window.notice(message)
+            } else {
+                window.playShared(asked, uri)
+            }
+            window.updateTogetherLabel()
+        })
+    }
+
+    fn playShared(self, session services.CollabPlayTogether, uri String) void {
+        var position i64 = 0
+        var playing = false
+        match session.Current() {
+            Some(shared): {
+                position = shared.Position
+                playing = shared.Playing
+            }
+            None: {}
+        }
+        self.playStream(PlayOrder { Uri = text.Copy(uri) Headers = texts.NewList() Item = .None Start = position * 1000000 })
+        if !playing {
+            self.Player.Pause()
+            self.setPlaying(false)
+            self.updatePlayIcon()
+        }
+        self.App.SetTitle(session.MediaTitle())
+    }
+
+    fn applyShared(self) void {
+        const session = self.together() else { return }
+        if self.Player.Duration() <= 0 { return }
+        const shared = session.Current() else { return }
+        if shared.Rate != self.Player.Rate() {
+            self.Player.SetRate(shared.Rate)
+            self.showRate(self.Player.Rate())
+        }
+        if services.CollabNeedsSeek(self.Player.Position() / 1000000, shared.Position) {
+            self.Player.SeekTime(shared.Position * 1000000)
+            self.mpris.Seeked(shared.Position * 1000000)
+        }
+        self.updatePosition()
+        if shared.Playing == self.Playing() { return }
+        if shared.Playing { self.Player.Play() } else { self.Player.Pause() }
+        self.setPlaying(shared.Playing)
+        self.updatePlayIcon()
+        self.poke()
+        self.mpris.Update()
+        self.syncLiveText()
+    }
+
+    fn reportTogether(self) void {
+        const session = self.together() else { return }
+        session.Report(self.Playing(), self.Player.Position() / 1000000, self.Player.Rate())
+    }
+
+    fn dropTogether(self) void {
+        self.dropTimer(fn(&state windowState) u32 {
+            const running = state.togetherTimer
+            state.togetherTimer = 0
+            state.together = .None
+            running
+        })
+        self.bubbles.Together.SetVisible(false)
+    }
+
+    fn stopTogether(self) void {
+        const session = self.together() else { return }
+        self.dropTogether()
+        session.Stop(fn() void {})
+    }
+
+    fn updateTogetherLabel(self) void {
+        const session = self.together() else {
+            self.bubbles.Together.SetVisible(false)
+            return
+        }
+        self.bubbles.Together.SetLabel(peopleLabel(session))
+        self.bubbles.Together.SetVisible(true)
+    }
+}
+
+fn copiedTogether(session Option<services.CollabPlayTogether>) Option<services.CollabPlayTogether> {
+    cells.Peek<services.CollabPlayTogether, Option<services.CollabPlayTogether>>(session, .None, fn(found services.CollabPlayTogether) Option<services.CollabPlayTogether> { .Some(found.Clone()) })
+}
+
+fn peopleLabel(session services.CollabPlayTogether) String {
+    const people = session.Session.People()
+    if people.Len() == 0 {
+        return if session.Hosting() { i18n.Tr("Waiting for People") } else { i18n.Tr("Watching Together") }
+    }
+    var first = ""
+    people.Visit(0, fn(name String) void capture(&first) { first = text.Copy(name) })
+    if people.Len() == 1 return i18n.Fill1(i18n.Tr("With %s"), first)
+    i18n.Fill2(i18n.Tr("With %s and %d More"), first, format.I32(people.Len() - 1))
+}

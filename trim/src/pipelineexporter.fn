@@ -1,0 +1,399 @@
+package trim
+
+import sinty
+import sinty.cells
+import sinty.collections as col
+import sinty.i18n as i18n
+import sinty.media as media
+import sinty.numeric as num
+import std.format
+import std.text
+
+fn soundRate() i64 { 48000 }
+
+fn soundFrameBytes() i64 { 4 }
+
+fn shortWait() i64 { 100000000 }
+
+/// The elements that take the edited pictures and sound and write the file.
+struct encoderGraph {
+    graph media.Element
+    video media.Element
+    sound media.Element
+    bus media.Bus
+
+    fn stop(self) void {
+        discard self.graph.SetState(.Null)
+    }
+}
+
+/// Where the streams of a part ended, and the last picture shown.
+struct pumpedVideo {
+    end i64
+    last Option<media.Sample>
+}
+
+fn missingElement() String {
+    i18n.Tr("A required GStreamer element is missing.")
+}
+
+fn rawVideoCaps(plan ExportPlan) String {
+    "video/x-raw,format=I420,width=" + format.I32(plan.width) + ",height=" + format.I32(plan.height) + ",framerate=" + format.I32(plan.rate.Num) + "/" + format.I32(plan.rate.Den) + ",pixel-aspect-ratio=1/1"
+}
+
+fn frameLength(plan ExportPlan) i64 {
+    whole64(sinty.FloatOf(SecondNs()) * f64.From(plan.rate.Den) / f64.From(plan.rate.Num))
+}
+
+fn clock(value i64) u64 {
+    const converted = u64.From(value) else { return 0 }
+    converted
+}
+
+fn signed(value u64) i64 {
+    const converted = i64.From(value) else { return 9223372036854775807 }
+    converted
+}
+
+fn buildEncoder(plan ExportPlan) Result<encoderGraph, String> {
+    const graph = media.NewPipeline("videos-export") else { return .Err(missingElement()) }
+    const video = media.NewElement("appsrc") else { return .Err(missingElement()) }
+    const sound = media.NewElement("appsrc") else { return .Err(missingElement()) }
+    const videoQueue = media.NewElement("queue") else { return .Err(missingElement()) }
+    const soundQueue = media.NewElement("queue") else { return .Err(missingElement()) }
+    const videoConvert = media.NewElement("videoconvert") else { return .Err(missingElement()) }
+    const soundConvert = media.NewElement("audioconvert") else { return .Err(missingElement()) }
+    const resample = media.NewElement("audioresample") else { return .Err(missingElement()) }
+    const videoEncoder = media.NewElement(plan.encoders.Video) else { return .Err(missingElement()) }
+    const soundEncoder = media.NewElement(plan.encoders.Audio) else { return .Err(missingElement()) }
+    const muxer = media.NewElement(plan.encoders.Muxer) else { return .Err(missingElement()) }
+    const file = media.NewElement("filesink") else { return .Err(missingElement()) }
+    discard video.Set("caps", rawVideoCaps(plan))
+    discard sound.Set("caps", "audio/x-raw,format=S16LE,layout=interleaved,rate=48000,channels=2,channel-mask=(bitmask)0x3")
+    setSource(video, i64.From(plan.width) * i64.From(plan.height) * 3 / 2 * 8)
+    setSource(sound, soundRate() * soundFrameBytes())
+    setQueue(videoQueue)
+    setQueue(soundQueue)
+    const rate = num.RoundInt(f64.From(plan.rate.Num) / f64.From(plan.rate.Den))
+    configureVideo(videoEncoder, plan.encoders.Video, plan.format, plan.preset, plan.width, plan.height, rate)
+    configureAudio(soundEncoder, plan.encoders.Audio, plan.format, plan.preset)
+    configureMuxer(muxer)
+    discard file.SetText("location", plan.path)
+    discard graph.Add(video)
+    discard graph.Add(videoQueue)
+    discard graph.Add(videoConvert)
+    discard graph.Add(videoEncoder)
+    discard graph.Add(sound)
+    discard graph.Add(soundQueue)
+    discard graph.Add(soundConvert)
+    discard graph.Add(resample)
+    discard graph.Add(soundEncoder)
+    discard graph.Add(muxer)
+    discard graph.Add(file)
+    var linked = video.Link(videoQueue) && videoQueue.Link(videoConvert) && videoConvert.Link(videoEncoder)
+    if text.ByteLen(plan.encoders.Parser) > 0 {
+        const parser = media.NewElement(plan.encoders.Parser) else { return .Err(missingElement()) }
+        discard graph.Add(parser)
+        linked = linked && videoEncoder.Link(parser) && parser.Link(muxer)
+    } else {
+        linked = linked && videoEncoder.Link(muxer)
+    }
+    linked = linked && sound.Link(soundQueue) && soundQueue.Link(soundConvert) && soundConvert.Link(resample) && resample.Link(soundEncoder) && soundEncoder.Link(muxer) && muxer.Link(file)
+    if !linked return .Err(i18n.Tr("Couldn't build the export pipeline."))
+    const bus = graph.Bus() else { return .Err(missingElement()) }
+    if !graph.SetState(.Playing) {
+        discard graph.SetState(.Null)
+        return .Err(i18n.Tr("Encoder failed to start."))
+    }
+    .Ok(encoderGraph { graph = $graph video = $video sound = $sound bus = $bus })
+}
+
+fn setSource(source media.Element, most i64) void {
+    discard source.Set("format", "time")
+    discard source.SetFlag("block", true)
+    discard source.SetFlag("is-live", false)
+    discard source.SetWhole("max-bytes", most)
+}
+
+fn setQueue(queue media.Element) void {
+    discard queue.SetWhole("max-size-buffers", 0)
+    discard queue.SetWhole("max-size-bytes", 0)
+    discard queue.SetWhole("max-size-time", 8 * SecondNs())
+}
+
+/// The elements that decode one part.
+struct partGraph {
+    graph media.Element
+    bus media.Bus
+    video media.Element
+    sound media.Element
+}
+
+fn sinkElement(most i64) Option<media.Element> {
+    const sink = media.NewElement("appsink") else { return .None }
+    discard sink.SetFlag("sync", false)
+    discard sink.SetWhole("max-buffers", most)
+    discard sink.SetFlag("drop", false)
+    .Some(sink)
+}
+
+fn videoBranch(plan ExportPlan, clip plannedClip, graph media.Element, head media.Element) Option<media.Element> {
+    const flip = media.NewElement("videoflip") else { return .None }
+    const crop = media.NewElement("videocrop") else { return .None }
+    const scale = media.NewElement("videoscale") else { return .None }
+    const rate = media.NewElement("videorate") else { return .None }
+    const convert = media.NewElement("videoconvert") else { return .None }
+    const filter = media.NewElement("capsfilter") else { return .None }
+    const sink = sinkElement(4) else { return .None }
+    discard flip.Set("method", FlipMethod(plan.rotation))
+    if clip.hasVideo {
+        const turned = RotatedSize(clip.pixelWidth, clip.height, plan.rotation)
+        const cut = plan.crop.Pixels(turned.Width, turned.Height)
+        discard crop.SetWhole("left", i64.From(cut.Left))
+        discard crop.SetWhole("top", i64.From(cut.Top))
+        discard crop.SetWhole("right", i64.From(cut.Right))
+        discard crop.SetWhole("bottom", i64.From(cut.Bottom))
+    }
+    discard scale.SetFlag("add-borders", true)
+    discard filter.Set("caps", rawVideoCaps(plan))
+    discard graph.Add(head)
+    discard graph.Add(flip)
+    discard graph.Add(crop)
+    discard graph.Add(scale)
+    discard graph.Add(rate)
+    discard graph.Add(convert)
+    discard graph.Add(filter)
+    discard graph.Add(sink)
+    if !head.Link(flip) || !flip.Link(crop) || !crop.Link(scale) || !scale.Link(rate) || !rate.Link(convert) || !convert.Link(filter) || !filter.Link(sink) return .None
+    .Some(sink)
+}
+
+fn soundBranch(graph media.Element, head media.Element) Option<media.Element> {
+    const resample = media.NewElement("audioresample") else { return .None }
+    const filter = media.NewElement("capsfilter") else { return .None }
+    const sink = sinkElement(8) else { return .None }
+    discard filter.Set("caps", "audio/x-raw,format=S16LE,layout=interleaved,rate=48000,channels=2")
+    discard graph.Add(head)
+    discard graph.Add(resample)
+    discard graph.Add(filter)
+    discard graph.Add(sink)
+    if !head.Link(resample) || !resample.Link(filter) || !filter.Link(sink) return .None
+    .Some(sink)
+}
+
+fn standIn(graph media.Element, factory String, property String, value String, head media.Element) void {
+    const source = media.NewElement(factory) else { return }
+    discard source.Set(property, value)
+    discard graph.Add(source)
+    discard source.Link(head)
+}
+
+fn buildPart(plan ExportPlan, clip plannedClip) Result<partGraph, String> {
+    const graph = media.NewPipeline("videos-export-segment") else { return .Err(missingElement()) }
+    const videoHead = media.NewElement("videoconvert") else { return .Err(missingElement()) }
+    const soundHead = media.NewElement("audioconvert") else { return .Err(missingElement()) }
+    const video = videoBranch(plan, clip, graph, videoHead) else { return .Err(missingElement()) }
+    const sound = soundBranch(graph, soundHead) else { return .Err(missingElement()) }
+    if clip.hasVideo || clip.hasAudio {
+        const source = media.NewElement("uridecodebin") else { return .Err(missingElement()) }
+        discard source.SetText("uri", clip.uri)
+        discard graph.Add(source)
+        const pictures Option<media.Element> = if clip.hasVideo { .Some(videoHead.Share()) } else { .None }
+        const sounds Option<media.Element> = if clip.hasAudio { .Some(soundHead.Share()) } else { .None }
+        discard graph.RoutePads(source, pictures, sounds)
+    }
+    if !clip.hasVideo { standIn(graph, "videotestsrc", "pattern", "black", videoHead) }
+    if !clip.hasAudio { standIn(graph, "audiotestsrc", "wave", "silence", soundHead) }
+    const bus = graph.Bus() else { return .Err(missingElement()) }
+    .Ok(partGraph { graph = $graph bus = $bus video = $video sound = $sound })
+}
+
+/// Waits until a graph is ready; empty when it is, else the problem.
+fn waitReady(bus media.Bus, progress ExportProgress) Result<bool, String> {
+    var waited i64 = 0
+    while waited < 30 * SecondNs() {
+        if progress.Cancelled() return .Ok(false)
+        match bus.PopOutcome(shortWait()) {
+            Some(message): {
+                if message.Name() == "error" return .Err(message.Problem().Text + "")
+                return .Ok(true)
+            }
+            None: { waited += shortWait() }
+        }
+    }
+    .Err(i18n.Tr("Clip took too long to open."))
+}
+
+/// Moves the pictures of a part into the encoder.
+task pumpVideo($sink media.Element, $source media.Element, $progress ExportProgress, offset i64, length i64, frame i64, total i64) pumpedVideo {
+    var end = offset
+    var last Option<media.Sample> = .None
+    while !progress.Cancelled() {
+        const sample = sink.Pull(shortWait()) else {
+            if sink.Ended() { break }
+            continue
+        }
+        const pts = sample.Pts()
+        if pts == media.NoTime() { continue }
+        const size = sample.Duration()
+        const stop = if size == media.NoTime() { pts + 1 } else { pts + size }
+        const clipped = sample.Clip(pts, stop) else { continue }
+        const at = signed(sample.RunningTime(clipped[0]))
+        if at < 0 || at >= length { continue }
+        const lasting = smaller(frame, length - at)
+        end = larger(end, offset + at + lasting)
+        last = .Some(sample.Clone())
+        progress.reach(offset + at, total)
+        if !source.PushSample(sample, clock(offset + at), clock(lasting)) { break }
+    }
+    pumpedVideo { end = end last = $last }
+}
+
+/// Moves the sound of a part into the encoder, cut to the part; returns where it ended.
+task pumpSound($sink media.Element, $source media.Element, $progress ExportProgress, offset i64, length i64) i64 {
+    var end = offset
+    while !progress.Cancelled() {
+        const sample = sink.Pull(shortWait()) else {
+            if sink.Ended() { break }
+            continue
+        }
+        const pts = sample.Pts()
+        const frames = signed(sample.Size()) / soundFrameBytes()
+        if pts == media.NoTime() || frames <= 0 { continue }
+        const clipped = sample.Clip(pts, pts + clock(frames * SecondNs() / soundRate())) else { continue }
+        const at = signed(sample.RunningTime(clipped[0]))
+        if at < 0 || at >= length { continue }
+        const head = signed(clipped[0] - pts) * soundRate() / SecondNs()
+        const room = (length - at) * soundRate() / SecondNs()
+        const keep = smaller(signed(clipped[1] - clipped[0]) * soundRate() / SecondNs(), smaller(room, frames - head))
+        if keep <= 0 { continue }
+        const lasting = keep * SecondNs() / soundRate()
+        end = larger(end, offset + at + lasting)
+        if !source.PushSamplePart(sample, clock(head * soundFrameBytes()), clock(keep * soundFrameBytes()), clock(offset + at), clock(lasting)) { break }
+    }
+    end
+}
+
+/// Fills the end of a part that a stream did not reach: the last picture again, and silence.
+fn padTail(plan ExportPlan, encoder encoderGraph, progress ExportProgress, end i64, video pumpedVideo, soundEnd i64) void {
+    const frame = frameLength(plan)
+    var at = video.end
+    cells.Look<media.Sample>(video.last, fn(last media.Sample) void capture(&at, encoder, progress, end, frame) {
+        while end - at > frame / 2 && !progress.Cancelled() {
+            const lasting = smaller(frame, end - at)
+            discard encoder.video.PushSample(last, clock(at), clock(lasting))
+            at += lasting
+        }
+    })
+    at = soundEnd
+    while end - at > SecondNs() / soundRate() && !progress.Cancelled() {
+        const frames = smaller(soundRate() / 10, (end - at) * soundRate() / SecondNs())
+        if frames <= 0 { break }
+        const lasting = frames * SecondNs() / soundRate()
+        discard encoder.sound.PushSilence(clock(frames * soundFrameBytes()), clock(at), clock(lasting))
+        at += lasting
+    }
+}
+
+fn encoderProblem(encoder encoderGraph) Option<String> {
+    while true {
+        const message = encoder.bus.Pop(0) else { return .None }
+        if message.Name() == "error" return .Some(message.Problem().Text + "")
+    }
+    .None
+}
+
+/// Waits for the end of a part while both streams move; the problem when the clip or the encoder fails.
+fn watchPart(part partGraph, encoder encoderGraph, progress ExportProgress) Option<String> {
+    while !progress.Cancelled() {
+        const failed = encoderProblem(encoder)
+        match failed {
+            Some(problem): { return .Some(text.Copy(problem)) }
+            None: {}
+        }
+        const message = part.bus.PopOutcome(shortWait()) else { continue }
+        if message.Name() == "error" return .Some(message.Problem().Text + "")
+        if message.Name() == "eos" return .None
+    }
+    .None
+}
+
+fn runPart(plan ExportPlan, piece plannedPart, encoder encoderGraph, progress ExportProgress) Result<void, String> {
+    const part = buildPart(plan, piece.clip) else problem { return .Err(problem) }
+    const opened = openPart(part, piece, progress) else problem {
+        discard part.graph.SetState(.Null)
+        return .Err(problem)
+    }
+    if !opened {
+        discard part.graph.SetState(.Null)
+        return .Ok
+    }
+    discard part.graph.SetState(.Playing)
+    const videoTask = spawn pumpVideo(part.video.Share(), encoder.video.Share(), progress.Clone(), piece.offset, piece.length(), frameLength(plan), plan.Total)
+    const soundTask = spawn pumpSound(part.sound.Share(), encoder.sound.Share(), progress.Clone(), piece.offset, piece.length())
+    const failed = watchPart(part, encoder, progress)
+    const broken = failed.IsSome()
+    if broken || progress.Cancelled() {
+        discard part.graph.SetState(.Null)
+        encoder.stop()
+    }
+    const video = $videoTask.wait()
+    const soundEnd = $soundTask.wait()
+    discard part.graph.SetState(.Null)
+    match failed {
+        Some(problem): { return .Err(text.Copy(problem)) }
+        None: {}
+    }
+    if progress.Cancelled() return .Ok
+    padTail(plan, encoder, progress, piece.offset + piece.length(), video, soundEnd)
+    .Ok
+}
+
+/// Opens a part and moves it to its start; false when the export was cancelled.
+fn openPart(part partGraph, piece plannedPart, progress ExportProgress) Result<bool, String> {
+    if !part.graph.SetState(.Paused) return .Err(i18n.Tr("Couldn't open the clip."))
+    const ready = waitReady(part.bus, progress) else problem { return .Err(problem) }
+    if !ready return .Ok(false)
+    if !part.graph.Seek(1.0, media.SeekFlush() + media.SeekAccurate(), piece.start, piece.end) return .Err(i18n.Tr("Couldn't position the clip."))
+    waitReady(part.bus, progress)
+}
+
+fn waitEncoder(encoder encoderGraph, progress ExportProgress) ExportResult {
+    while !progress.Cancelled() {
+        const message = encoder.bus.PopOutcome(shortWait()) else { continue }
+        if message.Name() == "error" return exportFailed(message.Problem().Text + "")
+        if message.Name() == "eos" return ExportResult { Complete = true Problem = "" }
+    }
+    exportFailed("")
+}
+
+/// Decodes the parts one after another into one encoder.
+fn runPipelineExport(plan ExportPlan, progress ExportProgress) ExportResult {
+    if plan.parts.Len() == 0 || plan.Total <= 0 return exportFailed(i18n.Tr("Nothing left to export."))
+    if !plan.encoders.Complete() return exportFailed(i18n.Fill1(i18n.Tr("%s encoders not installed."), plan.format.Label()))
+    const encoder = buildEncoder(plan) else problem { return exportFailed(problem) }
+    var problem = ""
+    var failed = false
+    var at = 0
+    while at < plan.parts.Len() && !failed && !progress.Cancelled() {
+        plan.parts.Visit(at, fn(piece plannedPart) void capture(plan, encoder, progress, &problem, &failed) {
+            match runPart(plan, piece, encoder, progress) {
+                Ok: {}
+                Err(found): {
+                    problem = text.Copy(found)
+                    failed = true
+                }
+            }
+        })
+        at += 1
+    }
+    if failed || progress.Cancelled() {
+        encoder.stop()
+        return exportFailed(problem)
+    }
+    discard encoder.video.PushEnd()
+    discard encoder.sound.PushEnd()
+    const result = waitEncoder(encoder, progress)
+    encoder.stop()
+    result
+}

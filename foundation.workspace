@@ -1,0 +1,4 @@
+format foundation.workspace/v1
+member trim trim library
+member videos-export videos-export
+member singularity-videos singularity-videos

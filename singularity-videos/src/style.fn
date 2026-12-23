@@ -1,0 +1,203 @@
+package main
+
+/// The style of the pages of Videos.
+fn videosCss() String {
+    ".videos-player {\n" +
+        "    background-color: black;\n" +
+        "}\n" +
+        "\n" +
+        ".videos-window .singularity-hover-on-content .singularity-hover-controls,\n" +
+        ".videos-window .singularity-hover-on-content:hover .singularity-hover-controls {\n" +
+        "    opacity: 1;\n" +
+        "}\n" +
+        "\n" +
+        ".videos-controls {\n" +
+        "    padding: 8px 14px 8px 14px;\n" +
+        "    border-radius: 22px;\n" +
+        "    background-color: alpha(black, 0.62);\n" +
+        "    border: 1px solid alpha(white, 0.16);\n" +
+        "    box-shadow: 0 8px 28px alpha(black, 0.45), 0 1px 4px alpha(black, 0.35);\n" +
+        "}\n" +
+        "\n" +
+        ".videos-time,\n" +
+        "button.videos-time {\n" +
+        "    font-size: 12px;\n" +
+        "    font-weight: 500;\n" +
+        "    font-feature-settings: \"tnum\";\n" +
+        "    color: alpha(white, 0.86);\n" +
+        "}\n" +
+        "\n" +
+        "button.videos-time-toggle {\n" +
+        "    min-height: 24px;\n" +
+        "    padding: 0 6px;\n" +
+        "    border-radius: 99px;\n" +
+        "    border: none;\n" +
+        "    box-shadow: none;\n" +
+        "    background-color: transparent;\n" +
+        "    background-image: none;\n" +
+        "}\n" +
+        "\n" +
+        "button.videos-time-toggle:hover {\n" +
+        "    background-color: alpha(white, 0.12);\n" +
+        "}\n" +
+        "\n" +
+        "button.videos-time-toggle label {\n" +
+        "    color: alpha(white, 0.86);\n" +
+        "}\n" +
+        "\n" +
+        ".videos-ctrl > button,\n" +
+        "button.videos-ctrl {\n" +
+        "    min-width: 36px;\n" +
+        "    min-height: 36px;\n" +
+        "    padding: 0;\n" +
+        "    border-radius: 99px;\n" +
+        "    border: none;\n" +
+        "    outline: none;\n" +
+        "    box-shadow: none;\n" +
+        "    background-color: transparent;\n" +
+        "    background-image: none;\n" +
+        "    color: white;\n" +
+        "    transition: background-color 0.12s ease;\n" +
+        "}\n" +
+        "\n" +
+        ".videos-ctrl > button image,\n" +
+        "button.videos-ctrl image {\n" +
+        "    -sit-icon-size: 18px;\n" +
+        "    color: white;\n" +
+        "}\n" +
+        "\n" +
+        ".videos-ctrl > button:hover,\n" +
+        "button.videos-ctrl:hover,\n" +
+        ".videos-ctrl > button:checked {\n" +
+        "    background-color: alpha(white, 0.14);\n" +
+        "}\n" +
+        "\n" +
+        ".videos-ctrl > button:active,\n" +
+        "button.videos-ctrl:active {\n" +
+        "    background-color: alpha(white, 0.22);\n" +
+        "}\n" +
+        "\n" +
+        ".videos-ctrl > button:focus-visible,\n" +
+        "button.videos-ctrl:focus-visible,\n" +
+        "button.videos-time-toggle:focus-visible {\n" +
+        "    outline: 2px solid alpha(@accent_color, 0.8);\n" +
+        "    outline-offset: -2px;\n" +
+        "}\n" +
+        "\n" +
+        "button.videos-ctrl.videos-play {\n" +
+        "    min-width: 44px;\n" +
+        "    min-height: 44px;\n" +
+        "    background-color: alpha(white, 0.94);\n" +
+        "    box-shadow: 0 2px 8px alpha(black, 0.35);\n" +
+        "}\n" +
+        "\n" +
+        "button.videos-ctrl.videos-play:hover {\n" +
+        "    background-color: white;\n" +
+        "}\n" +
+        "\n" +
+        "button.videos-ctrl.videos-play:active {\n" +
+        "    background-color: alpha(white, 0.8);\n" +
+        "}\n" +
+        "\n" +
+        "button.videos-ctrl.videos-play image {\n" +
+        "    -sit-icon-size: 22px;\n" +
+        "    color: #111111;\n" +
+        "}\n" +
+        "\n" +
+        ".videos-speed > button label {\n" +
+        "    font-size: 13px;\n" +
+        "    font-weight: 600;\n" +
+        "    font-feature-settings: \"tnum\";\n" +
+        "    color: white;\n" +
+        "    min-width: 28px;\n" +
+        "}\n" +
+        "\n" +
+        ".videos-volume {\n" +
+        "    padding: 4px 6px;\n" +
+        "}\n" +
+        "\n" +
+        ".videos-volume scale {\n" +
+        "    min-width: 150px;\n" +
+        "}\n" +
+        "\n" +
+        ".videos-volume-value {\n" +
+        "    font-feature-settings: \"tnum\";\n" +
+        "    min-width: 36px;\n" +
+        "}\n" +
+        "\n" +
+        "videos-trim-canvas {\n" +
+        "    background-color: black;\n" +
+        "}\n" +
+        "\n" +
+        ".sx-control-strip {\n" +
+        "    min-height: 36px;\n" +
+        "}\n" +
+        "\n" +
+        ".sx-control-strip button.flat:checked,\n" +
+        ".sx-control-strip button.flat:checked:hover {\n" +
+        "    background-color: alpha(@accent_color, 0.22);\n" +
+        "    color: @accent_color;\n" +
+        "}\n" +
+        "\n" +
+        ".sx-control-strip .numeric {\n" +
+        "    font-feature-settings: \"tnum\";\n" +
+        "}\n" +
+        "\n" +
+        ".sx-control-strip-sep {\n" +
+        "    margin: 8px 2px;\n" +
+        "}\n" +
+        "\n" +
+        ".videos-trim-strip .videos-trim-timecode {\n" +
+        "    font-weight: 600;\n" +
+        "    margin-left: 6px;\n" +
+        "}\n" +
+        "\n" +
+        ".videos-trim-clip {\n" +
+        "    font-weight: 600;\n" +
+        "}\n" +
+        "\n" +
+        "videos-trim-timeline {\n" +
+        "    margin-top: 2px;\n" +
+        "}\n" +
+        "\n" +
+        ".videos-export-size {\n" +
+        "    font-size: 12px;\n" +
+        "    font-feature-settings: \"tnum\";\n" +
+        "}\n" +
+        "\n" +
+        ".videos-poster {\n" +
+        "    border-radius: 12px;\n" +
+        "}\n" +
+        "\n" +
+        ".videos-poster.videos-poster-video {\n" +
+        "    background-color: black;\n" +
+        "}\n" +
+        "\n" +
+        ".videos-duration {\n" +
+        "    font-size: 12px;\n" +
+        "    font-weight: 600;\n" +
+        "    padding: 1px 6px;\n" +
+        "    border-radius: 6px;\n" +
+        "    color: white;\n" +
+        "    background-color: alpha(black, 0.72);\n" +
+        "}\n" +
+        "\n" +
+        ".videos-tile {\n" +
+        "    padding: 0;\n" +
+        "    border-radius: 16px;\n" +
+        "}\n" +
+        "\n" +
+        ".videos-progress trough,\n" +
+        ".videos-progress progress {\n" +
+        "    min-height: 4px;\n" +
+        "    border-radius: 0;\n" +
+        "}\n" +
+        "\n" +
+        ".videos-progress {\n" +
+        "    margin: 0;\n" +
+        "}\n" +
+        "\n" +
+        ".videos-embed-slot {\n" +
+        "    background-color: black;\n" +
+        "}\n"
+}

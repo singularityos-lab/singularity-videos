@@ -1,0 +1,206 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.i18n as i18n
+import sinty.media as media
+import sit
+import sit.gio as gio
+import std.format
+import std.text
+import texts
+
+/// What the media controls of the desktop show about the open video; times in nanoseconds.
+struct MprisStatus {
+    Loaded bool
+    Playing bool
+    Uri String
+    Title String
+    Position i64
+    Duration i64
+}
+
+/// What the media controls of the desktop ask for.
+enum MprisRequest {
+    SetPlaying(bool)
+    Stop
+    SeekTo(i64)
+    Raise
+    Quit
+    OpenUri(String)
+}
+
+struct mprisState {
+    remote Option<media.MprisService>
+    lastStatus String
+    lastUri String
+    lastDuration i64
+}
+
+/// The video player as the media controls of the desktop see it.
+struct VideosMpris {
+    state cells.Cell<mprisState>
+    status cells.Cell<fn() MprisStatus>
+
+    fn Clone(self) VideosMpris {
+        VideosMpris { state = self.state.Clone() status = self.status.Clone() }
+    }
+
+    fn read(self) MprisStatus {
+        cells.Read<fn() MprisStatus, MprisStatus>(self.status, fn(status fn() MprisStatus) MprisStatus { status() })
+    }
+
+    /// Publishes the player; requests go to run.
+    fn Start(self, $run fn(MprisRequest) void) void {
+        const already = cells.Read<mprisState, bool>(self.state, fn(state mprisState) bool { state.remote.IsSome() })
+        if already return
+        const identity = media.MprisIdentity {
+            Identity = i18n.Tr("Videos")
+            DesktopEntry = "dev.sinty.videos"
+            CanRaise = true
+            UriSchemes = texts.Split("file,http,https", 44)
+            MimeTypes = texts.Split("video/mp4,video/webm,video/x-matroska,video/quicktime,video/ogg", 44)
+            Modes = true
+        }
+        const requests = cells.NewSignal<MprisRequest>()
+        discard requests.Connect($run)
+        const roots = requests.Clone()
+        const reader = self.Clone()
+        const controller = self.Clone()
+        const started = media.NewMprisService(
+            "singularity-videos",
+            $identity,
+            fn(name String) Option<sinty.Variant> capture($reader) { mprisValue(reader.read(), name) },
+            fn(name String, value sinty.Variant) void {
+                discard name
+                discard value
+            },
+            fn(command media.MprisCommand) void capture($controller, $requests) { controller.command(command, requests) },
+            fn(command media.MprisCommand) void capture($roots) {
+                match command {
+                    Raise: roots.Emit(.Raise)
+                    Quit: roots.Emit(.Quit)
+                    _: {}
+                }
+            }
+        )
+        const found = started else problem {
+            sit.Warning("videos", "mpris: " + problem)
+            return
+        }
+        var held Option<media.MprisService> = .Some($found)
+        self.state.Edit(fn(&state mprisState) void capture(&held) { state.remote = replace held with .None })
+    }
+
+    fn command(self, command media.MprisCommand, requests cells.Signal<MprisRequest>) void {
+        const status = self.read()
+        match command {
+            Pause: requests.Emit(.SetPlaying(false))
+            Play: requests.Emit(.SetPlaying(true))
+            PlayPause: requests.Emit(.SetPlaying(!status.Playing))
+            Stop: requests.Emit(.Stop)
+            Seek(offset): {
+                var position = status.Position + offset * 1000
+                if position < 0 { position = 0 }
+                if status.Duration > 0 && position > status.Duration { position = status.Duration }
+                requests.Emit(.SeekTo(position))
+                self.Seeked(position)
+            }
+            SetPosition(target): {
+                requests.Emit(.SeekTo(target.Position * 1000))
+                self.Seeked(target.Position * 1000)
+            }
+            OpenUri(uri): requests.Emit(.OpenUri(uri))
+            _: {}
+        }
+    }
+
+    fn Stop(self) void {
+        self.state.Edit(fn(&state mprisState) void { state.remote = .None })
+    }
+
+    /// Tells the desktop that playback jumped to a time in nanoseconds.
+    fn Seeked(self, position i64) void {
+        media.EmitMprisSeeked(position / 1000)
+    }
+
+    /// Tells the desktop what changed since the last time.
+    fn Update(self) void {
+        const running = cells.Read<mprisState, bool>(self.state, fn(state mprisState) bool { state.remote.IsSome() })
+        if !running return
+        const status = self.read()
+        const shown = playbackStatus(status)
+        const uri = if status.Loaded { status.Uri } else { "" }
+        const duration = status.Duration
+        const changes = cells.Change<mprisState, [2]bool>(self.state, fn(&state mprisState) [2]bool capture(shown, uri, duration) {
+            const other = !text.Equal(state.lastStatus, shown)
+            const media = !text.Equal(state.lastUri, uri) || state.lastDuration != duration
+            state.lastStatus = shown
+            state.lastUri = uri
+            state.lastDuration = duration
+            [other, media]
+        })
+        var names = texts.NewList()
+        if changes[0] {
+            names.Append("PlaybackStatus")
+            names.Append("CanPlay")
+            names.Append("CanPause")
+            names.Append("CanSeek")
+        }
+        if changes[1] { names.Append("Metadata") }
+        if names.Len() == 0 return
+        media.EmitMprisProperties(names, fn(name String) Option<sinty.Variant> capture(status) { mprisValue(status, name) })
+    }
+}
+
+fn NewVideosMpris($status fn() MprisStatus) VideosMpris {
+    VideosMpris {
+        state = cells.NewCell<mprisState>(mprisState { remote = .None lastStatus = "" lastUri = "" lastDuration = 0 })
+        status = cells.NewCell<fn() MprisStatus>($status)
+    }
+}
+
+fn playbackStatus(status MprisStatus) String {
+    if !status.Loaded return "Stopped"
+    if status.Playing return "Playing"
+    "Paused"
+}
+
+fn mprisValue(status MprisStatus, name String) Option<sinty.Variant> {
+    if name == "PlaybackStatus" return .Some(sinty.VariantText(playbackStatus(status)))
+    if name == "LoopStatus" return .Some(sinty.VariantText("None"))
+    if name == "Rate" || name == "Volume" || name == "MinimumRate" || name == "MaximumRate" return .Some(sinty.VariantDouble(1.0))
+    if name == "Shuffle" || name == "CanGoNext" || name == "CanGoPrevious" return .Some(sinty.VariantBool(false))
+    if name == "Position" return .Some(sinty.VariantInt64(status.Position / 1000))
+    if name == "CanPlay" || name == "CanPause" || name == "CanSeek" return .Some(sinty.VariantBool(status.Loaded))
+    if name == "CanControl" return .Some(sinty.VariantBool(true))
+    if name == "Metadata" return .Some(mprisMetadata(status))
+    .None
+}
+
+/// The hash GLib gives a text, which numbers the track.
+fn textHash(value String) u32 {
+    var hash u64 = 5381
+    var at u64 = 0
+    while at < text.ByteLen(value) {
+        const byte = text.ByteAt(value, at) else { 0 }
+        at += 1
+        const signed = if byte > 127 { byte + 4294967040 } else { byte }
+        hash = (hash * 33 + signed) & 4294967295
+    }
+    u32.From(hash) else { 0 }
+}
+
+fn mprisMetadata(status MprisStatus) sinty.Variant {
+    var fields = sinty.NewVariantBuilder("a{sv}")
+    if !status.Loaded {
+        fields.AddEntry("mpris:trackid", sinty.VariantObjectPath(media.MprisNoTrack()))
+        return fields.End()
+    }
+    fields.AddEntry("mpris:trackid", sinty.VariantObjectPath("/dev/sinty/videos/Track/" + format.U32(textHash(status.Uri))))
+    const title = if text.ByteLen(status.Title) > 0 { status.Title } else { withoutExtension(uriBasename(status.Uri)) }
+    fields.AddEntry("xesam:title", sinty.VariantText(title))
+    fields.AddEntry("xesam:url", sinty.VariantText(status.Uri))
+    if status.Duration > 0 { fields.AddEntry("mpris:length", sinty.VariantInt64(status.Duration / 1000)) }
+    fields.End()
+}

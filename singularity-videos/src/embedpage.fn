@@ -1,0 +1,166 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.i18n as i18n
+import sinty.mediasources as sources
+import sit
+import std.text
+
+struct embedState {
+    player Option<sources.EmbeddedPlayer>
+    item Option<sources.MediaItem>
+    externalUri String
+    stateHandler i32
+    endedHandler i32
+    failedHandler i32
+}
+
+/// The page that shows the player of a service.
+struct EmbedPage {
+    Root sit.Box
+    StateChanged cells.Signal0
+    OpenUri cells.Signal<String>
+    stack sit.Stack
+    slot sit.Box
+    status sinty.StatusPage
+    statusAction sit.Button
+    state cells.Cell<embedState>
+
+    fn Clone(self) EmbedPage {
+        EmbedPage {
+            Root = self.Root StateChanged = self.StateChanged.Clone() OpenUri = self.OpenUri.Clone() stack = self.stack
+            slot = self.slot status = self.status statusAction = self.statusAction state = self.state.Clone()
+        }
+    }
+
+    fn Player(self) Option<sources.EmbeddedPlayer> {
+        cells.Read<embedState, Option<sources.EmbeddedPlayer>>(self.state, fn(state embedState) Option<sources.EmbeddedPlayer> {
+            cells.Peek<sources.EmbeddedPlayer, Option<sources.EmbeddedPlayer>>(state.player, .None, fn(player sources.EmbeddedPlayer) Option<sources.EmbeddedPlayer> { .Some(player.Clone()) })
+        })
+    }
+
+    fn Item(self) Option<sources.MediaItem> {
+        cells.Read<embedState, Option<sources.MediaItem>>(self.state, fn(state embedState) Option<sources.MediaItem> {
+            cells.Peek<sources.MediaItem, Option<sources.MediaItem>>(state.item, .None, fn(item sources.MediaItem) Option<sources.MediaItem> { .Some(item.Clone()) })
+        })
+    }
+
+    fn ExternalUri(self) String {
+        cells.Read<embedState, String>(self.state, fn(state embedState) String { text.Copy(state.externalUri) })
+    }
+
+    fn Playing(self) bool {
+        const player = self.Player() else { return false }
+        sources.SamePlaybackState(player.State().State, .Playing)
+    }
+
+    fn ShowPlayer(self, player sources.EmbeddedPlayer, item sources.MediaItem, externalUri String, startMs i64) void {
+        self.Release()
+        const address = if externalUri != "" { text.Copy(externalUri) } else { text.Copy(item.ExternalUrl) }
+        self.state.Edit(fn(&state embedState) void capture(player, item, address) {
+            state.player = .Some(player.Clone())
+            state.item = .Some(item.Clone())
+            state.externalUri = text.Copy(address)
+        })
+        match player.Widget() {
+            Some(widget): {
+                widget.SetHexpand(true)
+                widget.SetVexpand(true)
+                widget.SetSizeRequest(player.MinWidth(), player.MinHeight())
+                self.slot.Append(widget)
+            }
+            None: {}
+        }
+        const changed = self.StateChanged.Clone()
+        const changedId = player.OnStateChanged(fn() void capture($changed) { changed.Emit() })
+        const ended = self.StateChanged.Clone()
+        const endedId = player.OnEnded(fn() void capture($ended) { ended.Emit() })
+        const page = self.Clone()
+        const failedId = player.OnFailed(fn(message String) void capture($page) { page.showFailure(message) })
+        self.state.Edit(fn(&state embedState) void capture(changedId, endedId, failedId) {
+            state.stateHandler = changedId
+            state.endedHandler = endedId
+            state.failedHandler = failedId
+        })
+        self.stack.SetVisibleChildName("player")
+        player.Load(item, startMs)
+    }
+
+    fn showFailure(self, message String) void {
+        self.status.SetTitle(i18n.Tr("Can't Play This Video Here"))
+        self.status.SetDescription(if message != "" { text.Copy(message) } else { i18n.Tr("The service player failed to start.") })
+        self.statusAction.SetVisible(self.ExternalUri() != "")
+        self.stack.SetVisibleChildName("status")
+        self.StateChanged.Emit()
+    }
+
+    /// Stops the player and takes it off the page.
+    fn Release(self) void {
+        match self.Player() {
+            Some(player): {
+                const handlers = cells.Read<embedState, [3]i32>(self.state, fn(state embedState) [3]i32 {
+                    [state.stateHandler, state.endedHandler, state.failedHandler]
+                })
+                player.DisconnectStateChanged(handlers[0])
+                player.DisconnectEnded(handlers[1])
+                player.DisconnectFailed(handlers[2])
+                player.Perform(.Stop)
+                match player.Widget() {
+                    Some(widget): {
+                        const parent = widget.GetParent()
+                        if parent.IsSome() { self.slot.Remove(widget) }
+                    }
+                    None: {}
+                }
+            }
+            None: {}
+        }
+        self.state.Edit(fn(&state embedState) void {
+            state.player = .None
+            state.item = .None
+            state.stateHandler = -1
+            state.endedHandler = -1
+            state.failedHandler = -1
+        })
+        self.StateChanged.Emit()
+    }
+}
+
+fn NewEmbedPage() EmbedPage {
+    const root = sit.NewBox(.Vertical, 0)
+    root.SetHexpand(true)
+    root.SetVexpand(true)
+    root.AddCssClass("videos-embed")
+    const stack = sit.NewStack()
+    stack.SetTransitionType(.Crossfade)
+    stack.SetVexpand(true)
+    const slot = sit.NewBox(.Vertical, 0)
+    slot.SetHexpand(true)
+    slot.SetVexpand(true)
+    slot.AddCssClass("videos-embed-slot")
+    sinty.ApplyViewEdge(slot)
+    discard stack.AddNamed(slot, "player")
+    const status = sinty.NewStatusPage("video-x-generic", "", "")
+    status.Root.SetVexpand(true)
+    const button = sit.NewButtonWithLabel(i18n.Tr("Open in Browser"))
+    button.AddCssClass("pill")
+    button.AddCssClass("suggested-action")
+    button.SetHalign(.Center)
+    status.SetChild(.Some(button.AsWidget()))
+    discard stack.AddNamed(status.Root, "status")
+    root.Append(stack)
+    const page = EmbedPage {
+        Root = root StateChanged = cells.NewSignal0() OpenUri = cells.NewSignal<String>() stack = stack slot = slot
+        status = status statusAction = button
+        state = cells.NewCell<embedState>(embedState {
+            player = .None item = .None externalUri = "" stateHandler = -1 endedHandler = -1 failedHandler = -1
+        })
+    }
+    const opener = page.Clone()
+    discard button.OnClicked(fn() void capture($opener) {
+        const uri = opener.ExternalUri()
+        if uri != "" { opener.OpenUri.Emit(uri) }
+    })
+    page
+}

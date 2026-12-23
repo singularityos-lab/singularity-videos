@@ -1,0 +1,424 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.collections as collections
+import sinty.i18n as i18n
+import sinty.numeric as num
+import sit
+import sit.gio as gio
+import std.format
+import std.text
+import texts
+import trim
+
+struct exportChoices {
+    format trim.ExportFormat
+    quality trim.ExportQuality
+    folder String
+    baseName String
+    output String
+}
+
+struct qualityLine implements collections.Cloner<qualityLine> {
+    quality trim.ExportQuality
+    size sit.Label
+
+    fn Clone(self) qualityLine { qualityLine { quality = self.quality size = self.size } }
+}
+
+struct exportParts {
+    stack sit.Stack
+    cancel sit.Button
+    export sit.Button
+    show sit.Button
+    destination sinty.ActionRow
+    progress sit.ProgressBar
+    progressLabel sit.Label
+    progressDetail sit.Label
+    doneDetail sit.Label
+    problem sit.Label
+}
+
+/// Asks for the format, the quality and the place of an export, runs it and shows how far it is.
+struct ExportDialog {
+    Dialog sinty.AppDialog
+    /// Fires with the path of a finished file.
+    Exported cells.Signal<String>
+    edits trim.EditList
+    exporter trim.Exporter
+    parts exportParts
+    sizes cells.Cell<collections.Vec<qualityLine>>
+    choices cells.Cell<exportChoices>
+
+    fn Clone(self) ExportDialog {
+        ExportDialog {
+            Dialog = self.Dialog Exported = self.Exported.Clone() edits = self.edits.Clone() exporter = self.exporter.Clone()
+            parts = self.parts sizes = self.sizes.Clone() choices = self.choices.Clone()
+        }
+    }
+
+    fn Open(self) void {
+        self.Dialog.OpenDialog()
+    }
+
+    fn format(self) trim.ExportFormat {
+        cells.Read<exportChoices, trim.ExportFormat>(self.choices, fn(choices exportChoices) trim.ExportFormat { choices.format })
+    }
+
+    fn setFormat(self, chosen trim.ExportFormat) void {
+        self.choices.Edit(fn(&choices exportChoices) void capture(chosen) { choices.format = chosen })
+        self.sync()
+    }
+
+    fn setQuality(self, chosen trim.ExportQuality) void {
+        self.choices.Edit(fn(&choices exportChoices) void capture(chosen) { choices.quality = chosen })
+        self.sync()
+    }
+
+    fn preset(self) trim.ExportPreset {
+        trim.NewExportPreset(cells.Read<exportChoices, trim.ExportQuality>(self.choices, fn(choices exportChoices) trim.ExportQuality { choices.quality }))
+    }
+
+    fn folder(self) String {
+        cells.Read<exportChoices, String>(self.choices, fn(choices exportChoices) String { text.Copy(choices.folder) })
+    }
+
+    fn baseName(self) String {
+        cells.Read<exportChoices, String>(self.choices, fn(choices exportChoices) String { text.Copy(choices.baseName) })
+    }
+
+    fn output(self) String {
+        cells.Read<exportChoices, String>(self.choices, fn(choices exportChoices) String { text.Copy(choices.output) })
+    }
+
+    fn fileName(self) String {
+        self.baseName() + "." + self.format().Extension()
+    }
+
+    fn sync(self) void {
+        const edits = self.edits.Clone()
+        const chosen = self.format()
+        self.sizes.With(fn(lines collections.Vec<qualityLine>) void capture($edits, chosen) {
+            lines.Each(fn(index i32, line qualityLine) void capture(edits, chosen) {
+                discard index
+                const preset = trim.NewExportPreset(line.quality)
+                const size = edits.OutputSize(preset)
+                const bytes = preset.EstimatedBytes(chosen, size.Width, size.Height, edits.OutputDuration())
+                line.size.SetLabel(i18n.Fill3(i18n.Tr("%d × %d, about %s"), format.I32(size.Width), format.I32(size.Height), gio.FormatSize(num.WideOf(bytes))))
+            })
+        })
+        self.parts.destination.SetTitle(self.fileName())
+        self.parts.destination.SetSubtitle(self.folder())
+        self.parts.export.SetSensitive(trim.EncodersAvailable(chosen) && self.edits.OutputDuration() > 0)
+    }
+
+    fn chooseDestination(self) void {
+        const dialog = sit.NewFileDialog()
+        dialog.SetTitle(i18n.Tr("Save Video"))
+        dialog.SetAcceptLabel(i18n.Tr("Save"))
+        dialog.SetInitialName(self.fileName())
+        dialog.SetInitialFolder(self.folder())
+        const asking = self.Clone()
+        dialog.SaveAsync(.Some(self.Dialog.Window), .None, fn(asked sit.FileDialog, $result sit.FileDialogResult) void capture($asking) {
+            const chosen = asked.SaveFinish($result) else { return }
+            asking.takeDestination(chosenPath(chosen))
+        })
+    }
+
+    fn takeDestination(self, path String) void {
+        const name = gio.PathBasename(path)
+        const lower = texts.Lower(name)
+        const webm = text.EndsWith(lower, ".webm") && trim.EncodersAvailable(.Webm)
+        const mp4 = !webm && text.EndsWith(lower, ".mp4") && trim.EncodersAvailable(.Mp4)
+        const folder = gio.PathDirname(path)
+        const stem = nameStem(name)
+        self.choices.Edit(fn(&choices exportChoices) void capture(webm, mp4, folder, stem) {
+            choices.folder = folder
+            choices.baseName = stem
+            if webm { choices.format = .Webm }
+            if mp4 { choices.format = .Mp4 }
+        })
+        self.sync()
+    }
+
+    fn uniquePath(self) String {
+        const folder = self.folder()
+        var path = gio.BuildFilename(folder, self.fileName())
+        var number = 2
+        while gio.FileTest(path, gio.FileTestExists()) {
+            path = gio.BuildFilename(folder, self.baseName() + " " + format.I32(number) + "." + self.format().Extension())
+            number += 1
+        }
+        path
+    }
+
+    fn start(self) void {
+        const parts = self.parts
+        parts.problem.SetVisible(false)
+        const output = self.uniquePath()
+        self.choices.Edit(fn(&choices exportChoices) void capture(output) { choices.output = output })
+        const preset = self.preset()
+        const chosen = self.format()
+        const size = self.edits.OutputSize(preset)
+        parts.progressLabel.SetLabel(i18n.Fill1(i18n.Tr("Exporting %s"), gio.PathBasename(output)))
+        var details = texts.NewList()
+        details.Append(chosen.Label())
+        details.Append(format.I32(size.Width))
+        details.Append(format.I32(size.Height))
+        details.Append(trim.FormatTimecode(self.edits.OutputDuration()))
+        parts.progressDetail.SetLabel(i18n.Fill(i18n.Tr("%s, %d × %d, %s"), details))
+        parts.progress.SetFraction(0.0)
+        parts.progress.SetText(.Some("0%"))
+        parts.stack.SetVisibleChildName("progress")
+        parts.export.SetVisible(false)
+        self.exporter.Start(trim.NewExportPlan(self.edits, chosen, preset, output, trim.ChooseExportBackend("")))
+    }
+
+    fn finish(self, result trim.ExportResult) void {
+        const parts = self.parts
+        if result.Complete {
+            const output = self.output()
+            parts.doneDetail.SetLabel(i18n.Fill2(i18n.Tr("Saved as %s in %s"), gio.PathBasename(output), gio.PathDirname(output)))
+            parts.stack.SetVisibleChildName("done")
+            parts.cancel.SetLabel(i18n.Tr("Done"))
+            parts.show.SetVisible(true)
+            self.Exported.Emit(output)
+            return
+        }
+        parts.stack.SetVisibleChildName("settings")
+        parts.export.SetVisible(true)
+        if text.ByteLen(result.Problem) == 0 return
+        parts.problem.SetLabel(i18n.Fill1(i18n.Tr("The export failed: %s"), result.Problem))
+        parts.problem.SetVisible(true)
+    }
+
+    fn cancelOrClose(self) void {
+        if !self.exporter.Running() {
+            self.Dialog.CloseDialog()
+            return
+        }
+        self.exporter.Cancel()
+        self.parts.stack.SetVisibleChildName("settings")
+        self.parts.export.SetVisible(true)
+    }
+}
+
+/// The local path of a file a dialog gave, which may be an address.
+fn chosenPath(chosen String) String {
+    if !text.StartsWith(chosen, "file://") return text.Copy(chosen)
+    const path = gio.FileUriPath(chosen) else { return text.Copy(chosen) }
+    path
+}
+
+/// A file name without its last extension.
+fn nameStem(name String) String {
+    const dot = texts.LastIndexOf(name, ".")
+    if dot <= 0 return text.Copy(name)
+    texts.Slice(name, 0, dot)
+}
+
+task showInFolder(path String, parent sit.Window) void {
+    const launcher = sit.NewFileLauncherFor(path)
+    const opening = launcher.OpenContainingFolder(.Some(parent), .None)
+    match $opening.wait() {
+        Ok(_): {}
+        Err(problem): sit.Warning("videos", sit.LaunchErrorMessage(problem))
+    }
+}
+
+/// The radio button of one choice; every button of a list joins the first.
+fn choiceButton(first cells.Cell<Option<sit.CheckButton>>, chosen bool) sit.CheckButton {
+    const check = sit.NewCheckButton()
+    check.SetValign(.Center)
+    match cells.Read<Option<sit.CheckButton>, Option<sit.CheckButton>>(first, fn(found Option<sit.CheckButton>) Option<sit.CheckButton> { found }) {
+        Some(leader): check.SetGroup(leader)
+        None: first.Edit(fn(&slot Option<sit.CheckButton>) void capture(check) { slot = .Some(check) })
+    }
+    check.SetActive(chosen)
+    check
+}
+
+fn exportPicture() sit.Image {
+    const icon = sit.NewImageFromIconName("video-x-generic")
+    icon.SetPixelSize(64)
+    icon
+}
+
+fn centredLabel(label String, widest i32) sit.Label {
+    const made = sit.NewLabel(label)
+    made.SetWrap(true)
+    made.SetMaxWidthChars(widest)
+    made.SetJustify(.Center)
+    made
+}
+
+fn exportPage(spacing i32) sit.Box {
+    const page = sit.NewBox(.Vertical, spacing)
+    page.SetMarginTop(12)
+    page.SetMarginBottom(12)
+    page
+}
+
+fn formatGroup(dialog ExportDialog) sinty.PreferencesGroup {
+    const group = sinty.NewPreferencesGroup(i18n.Tr("Format"))
+    const first = cells.NewCell<Option<sit.CheckButton>>(.None)
+    const chosen = dialog.format()
+    const formats = [trim.ExportFormat.Mp4, trim.ExportFormat.Webm]
+    for kind in formats {
+        const available = trim.EncodersAvailable(kind)
+        const row = sinty.NewActionRow(kind.Label(), if available { kind.Codecs() } else { i18n.Fill1(i18n.Tr("Unavailable: %s encoders not installed"), kind.Codecs()) })
+        const check = choiceButton(first, kind.IsWebm() == chosen.IsWebm())
+        check.SetSensitive(available)
+        row.AsWidget().SetSensitive(available)
+        const asked = dialog.Clone()
+        discard check.OnToggled(fn() void capture($asked, check, kind) { if check.GetActive() { asked.setFormat(kind) } })
+        row.OnActivated(fn() void capture(check, available) { if available { check.SetActive(true) } })
+        row.AddPrefix(check)
+        group.AddRow(row.AsWidget())
+    }
+    group
+}
+
+fn qualityGroup(dialog ExportDialog) sinty.PreferencesGroup {
+    const group = sinty.NewPreferencesGroup(i18n.Tr("Quality"))
+    const first = cells.NewCell<Option<sit.CheckButton>>(.None)
+    const qualities = [trim.ExportQuality.High, trim.ExportQuality.Medium, trim.ExportQuality.Small]
+    for quality in qualities {
+        const preset = trim.NewExportPreset(quality)
+        const row = sinty.NewActionRow(preset.Label(), preset.Summary())
+        const check = choiceButton(first, quality.Index() == 1)
+        const size = sit.NewLabel("")
+        size.AddCssClass("dim-label")
+        size.AddCssClass("videos-export-size")
+        row.AddSuffix(size)
+        const asked = dialog.Clone()
+        discard check.OnToggled(fn() void capture($asked, check, quality) { if check.GetActive() { asked.setQuality(quality) } })
+        row.OnActivated(fn() void capture(check) { check.SetActive(true) })
+        row.AddPrefix(check)
+        group.AddRow(row.AsWidget())
+        dialog.sizes.Edit(fn(&lines collections.Vec<qualityLine>) void capture(quality, size) { lines.Push(qualityLine { quality = quality size = size }) })
+    }
+    group
+}
+
+fn NewExportDialog(parent sit.Window, edits trim.EditList, sourceName String) ExportDialog {
+    const shell = sinty.NewAppDialog(parent, i18n.Tr("Export Video"), 480, true)
+    shell.Window.SetResizable(false)
+    const videos = gio.GetUserSpecialDir(.Videos) else { "" }
+    const folder = if text.ByteLen(videos) > 0 && gio.FileTest(videos, gio.FileTestIsDir()) { videos } else { gio.HomeDirectory() }
+    const webm = !trim.EncodersAvailable(.Mp4) && trim.EncodersAvailable(.Webm)
+    const parts = exportParts {
+        stack = sit.NewStack()
+        cancel = sit.NewButtonWithLabel(i18n.Tr("Cancel"))
+        export = sit.NewButtonWithLabel(i18n.Tr("Export"))
+        show = sit.NewButtonWithLabel(i18n.Tr("Show in Folder"))
+        destination = sinty.NewActionRow("", "")
+        progress = sit.NewProgressBar()
+        progressLabel = centredLabel(i18n.Tr("Exporting"), 36)
+        progressDetail = centredLabel("", 44)
+        doneDetail = centredLabel("", 44)
+        problem = sit.NewLabel("")
+    }
+    const dialog = ExportDialog {
+        Dialog = shell
+        Exported = cells.NewSignal<String>()
+        edits = edits.Clone()
+        exporter = trim.NewExporter()
+        parts = parts
+        sizes = cells.NewCell<collections.Vec<qualityLine>>(collections.NewVec<qualityLine>())
+        choices = cells.NewCell<exportChoices>(exportChoices {
+            format = if webm { .Webm } else { .Mp4 }
+            quality = .Medium
+            folder = folder
+            baseName = i18n.Fill1(i18n.Tr("%s (Edited)"), nameStem(sourceName))
+            output = ""
+        })
+    }
+    const box = sit.NewBox(.Vertical, 16)
+    box.SetMarginTop(6)
+    box.SetMarginBottom(20)
+    box.SetMarginStart(24)
+    box.SetMarginEnd(24)
+    buildExportStack(dialog)
+    box.Append(parts.stack)
+    parts.problem.SetWrap(true)
+    parts.problem.SetMaxWidthChars(50)
+    parts.problem.SetXalign(0.0)
+    parts.problem.SetVisible(false)
+    parts.problem.AddCssClass("error")
+    box.Append(parts.problem)
+    const buttons = sit.NewBox(.Horizontal, 8)
+    buttons.SetHalign(.End)
+    shell.SetCancelButton(parts.cancel)
+    parts.show.SetVisible(false)
+    parts.export.AddCssClass("suggested-action")
+    buttons.Append(parts.cancel)
+    buttons.Append(parts.show)
+    buttons.Append(parts.export)
+    box.Append(buttons)
+    shell.Content.Append(box)
+    connectExport(dialog)
+    dialog.sync()
+    dialog
+}
+
+fn buildExportStack(dialog ExportDialog) void {
+    const parts = dialog.parts
+    parts.stack.SetTransitionType(.Crossfade)
+    parts.stack.SetTransitionDuration(if sinty.MotionReduced() { 0 } else { sinty.DurationMs(.Medium) })
+    parts.stack.SetVhomogeneous(false)
+    const settings = sit.NewBox(.Vertical, 16)
+    settings.Append(formatGroup(dialog).AsWidget())
+    settings.Append(qualityGroup(dialog).AsWidget())
+    const place = sinty.NewPreferencesGroup(i18n.Tr("Save To"))
+    const change = sit.NewButtonWithLabel(i18n.Tr("Change…"))
+    change.SetValign(.Center)
+    const asked = dialog.Clone()
+    discard change.OnClicked(fn() void capture($asked) { asked.chooseDestination() })
+    parts.destination.AddSuffix(change)
+    place.AddRow(parts.destination.AsWidget())
+    settings.Append(place.AsWidget())
+    parts.stack.AddNamed(settings, "settings")
+    const running = exportPage(12)
+    running.Append(exportPicture())
+    parts.progressLabel.AddCssClass("title-3")
+    running.Append(parts.progressLabel)
+    parts.progressDetail.AddCssClass("dim-label")
+    running.Append(parts.progressDetail)
+    parts.progress.SetMarginTop(8)
+    parts.progress.SetShowText(true)
+    running.Append(parts.progress)
+    parts.stack.AddNamed(running, "progress")
+    const done = exportPage(12)
+    done.Append(exportPicture())
+    const title = sit.NewLabel(i18n.Tr("Export Complete"))
+    title.AddCssClass("title-3")
+    done.Append(title)
+    parts.doneDetail.AddCssClass("dim-label")
+    parts.doneDetail.SetWrapMode(.WordChar)
+    done.Append(parts.doneDetail)
+    parts.stack.AddNamed(done, "done")
+}
+
+fn connectExport(dialog ExportDialog) void {
+    const parts = dialog.parts
+    const cancelled = dialog.Clone()
+    discard parts.cancel.OnClicked(fn() void capture($cancelled) { cancelled.cancelOrClose() })
+    const started = dialog.Clone()
+    discard parts.export.OnClicked(fn() void capture($started) { started.start() })
+    const shown = dialog.Clone()
+    discard parts.show.OnClicked(fn() void capture($shown) { sinty.StartUiTask(spawn showInFolder(shown.output(), shown.Dialog.Window)) })
+    const bar = parts.progress
+    discard dialog.exporter.OnProgress(fn(share f64) void capture(bar) {
+        bar.SetFraction(share)
+        bar.SetText(.Some(format.I32(num.RoundInt(share * 100.0)) + "%"))
+    })
+    const ended = dialog.Clone()
+    discard dialog.exporter.OnFinished(fn(result trim.ExportResult) void capture($ended) { ended.finish(result) })
+    const closing = dialog.exporter.Clone()
+    discard dialog.Dialog.Window.OnCloseRequest(fn() bool capture($closing) {
+        if closing.Running() { closing.Cancel() }
+        false
+    })
+}

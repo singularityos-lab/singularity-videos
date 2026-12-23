@@ -1,0 +1,962 @@
+package main
+
+import gvariant
+import sinty
+import sinty.cells
+import sinty.i18n as i18n
+import sinty.mediasources as sources
+import sinty.numeric as num
+import sinty.services as services
+import sinty.textrecognition as textrecognition
+import sit
+import sit.gio as gio
+import std.format
+import std.text
+import texts
+
+/// The code the export button of the trim page sends to the application.
+fn ExportTrimCode() u64 { 1 }
+
+struct trackChoice {
+    audio i32
+    subtitle i32
+}
+
+struct windowState {
+    playing bool
+    chromeVisible bool
+    pointerOnControls bool
+    showRemaining bool
+    syncingVolume bool
+    sidebarWanted bool
+    hideTimer u32
+    positionTimer u32
+    clickTimer u32
+    resumeTimer u32
+    togetherTimer u32
+    lastScrub i64
+    lastX f64
+    lastY f64
+    ticks u32
+    tracks String
+    fade Option<sinty.Animation>
+    /// The address of the open video, or its history key when it comes from a source.
+    uri String
+    streamUri String
+    streamItem Option<sources.MediaItem>
+    wantedTracks Option<trackChoice>
+    together Option<services.CollabPlayTogether>
+    pendingTogether Option<services.CollabPlayTogether>
+    togetherViewOnly bool
+    togetherSerial i32
+}
+
+fn freshWindowState() windowState {
+    windowState {
+        playing = false chromeVisible = true pointerOnControls = false showRemaining = true syncingVolume = false sidebarWanted = true
+        hideTimer = 0 positionTimer = 0 clickTimer = 0 resumeTimer = 0 togetherTimer = 0 lastScrub = 0 lastX = -1.0 lastY = -1.0 ticks = 0
+        tracks = "" fade = .None uri = "" streamUri = "" streamItem = .None wantedTracks = .None together = .None pendingTogether = .None
+        togetherViewOnly = false togetherSerial = 0
+    }
+}
+
+/// The window of Videos: the library, the player and the trim page.
+struct PlayerWindow {
+    App sinty.AppWindow
+    Player GstPlayer
+    Library VideoLibrary
+    parts playerParts
+    bubbles playerBubbles
+    seek SeekBar
+    mpris VideosMpris
+    live cells.Cell<Option<textrecognition.LiveTextSession>>
+    trim cells.Cell<Option<TrimView>>
+    state cells.Cell<windowState>
+
+    fn Clone(self) PlayerWindow {
+        PlayerWindow {
+            App = self.App Player = self.Player.Clone() Library = self.Library.Clone() parts = self.parts bubbles = self.bubbles
+            seek = self.seek.Clone() mpris = self.mpris.Clone() live = self.live.Clone() trim = self.trim.Clone() state = self.state.Clone()
+        }
+    }
+
+    fn page(self) String { self.parts.Stack.GetVisibleChildName() }
+
+    fn OnPlayer(self) bool { self.page() == "player" }
+
+    fn onEmbed(self) bool { self.page() == "embed" }
+
+    fn onTrim(self) bool { self.page() == "trim" }
+
+    fn sidebarPage(self) bool {
+        const page = self.page()
+        page == "welcome" || page == "browse" || page == "home"
+    }
+
+    fn Playing(self) bool { cells.Read<windowState, bool>(self.state, fn(state windowState) bool { state.playing }) }
+
+    fn setPlaying(self, playing bool) void { self.state.Edit(fn(&state windowState) void capture(playing) { state.playing = playing }) }
+
+    fn uri(self) String { cells.Read<windowState, String>(self.state, fn(state windowState) String { text.Copy(state.uri) }) }
+
+    fn streamItem(self) Option<sources.MediaItem> {
+        cells.Read<windowState, Option<sources.MediaItem>>(self.state, fn(state windowState) Option<sources.MediaItem> {
+            cells.Peek<sources.MediaItem, Option<sources.MediaItem>>(state.streamItem, .None, fn(item sources.MediaItem) Option<sources.MediaItem> { .Some(item.Clone()) })
+        })
+    }
+
+    fn trimPage(self) Option<TrimView> {
+        cells.Read<Option<TrimView>, Option<TrimView>>(self.trim, fn(trim Option<TrimView>) Option<TrimView> {
+            cells.Peek<TrimView, Option<TrimView>>(trim, .None, fn(page TrimView) Option<TrimView> { .Some(page.Clone()) })
+        })
+    }
+
+    fn dropTimer(self, take fn(&windowState) u32) void {
+        const timer = cells.Change<windowState, u32>(self.state, fn(&state windowState) u32 capture(take) { take(&state) })
+        if timer != 0 { discard sit.RemoveSource(timer) }
+    }
+
+    fn notice(self, message String) void { self.App.AddToast(sinty.NewToast(message)) }
+
+    fn setCommandState(self, name String, value gvariant.Variant) void {
+        const command = self.App.Command(name) else { return }
+        command.SetState(value)
+    }
+
+    fn updateMediaCommands(self) void {
+        const loaded = self.OnPlayer()
+        const names = mediaCommands()
+        var index = 0
+        while index < names.Len() {
+            self.App.EnableCommand(names.At(index), loaded)
+            index += 1
+        }
+    }
+
+    fn restPage(self) String {
+        if self.Library.Bin.Active() == BinHome() || !self.Library.Browse.Current().IsSome() {
+            return if self.Library.Home.HasContent() { "home" } else { "welcome" }
+        }
+        "browse"
+    }
+
+    fn showPage(self, name String) void {
+        if name != "embed" && self.onEmbed() { self.Library.LeaveEmbed() }
+        if name != "player" && self.OnPlayer() && self.Playing() { self.togglePlay() }
+        self.parts.Stack.SetVisibleChildName(name)
+    }
+
+    fn toggleSidebar(self) void {
+        if self.onTrim() { return }
+        const shown = !self.App.SidebarVisible()
+        if self.sidebarPage() { self.state.Edit(fn(&state windowState) void capture(shown) { state.sidebarWanted = shown }) }
+        self.App.SetSidebarVisible(shown)
+    }
+
+    fn search(self) void {
+        if self.onTrim() { return }
+        self.state.Edit(fn(&state windowState) void { state.sidebarWanted = true })
+        self.App.SetSidebarVisible(true)
+        self.Library.Bin.FocusSearch()
+    }
+
+    fn backToLibrary(self) void {
+        if self.onEmbed() {
+            self.Library.LeaveEmbed()
+            self.parts.Stack.SetVisibleChildName(self.restPage())
+            return
+        }
+        if !self.OnPlayer() { return }
+        self.savePosition()
+        self.Library.ReloadHome()
+        self.showPage(self.restPage())
+    }
+
+    fn syncBubbles(self) void {
+        const trim = self.onTrim()
+        const embed = self.onEmbed()
+        const player = self.OnPlayer()
+        const library = self.sidebarPage()
+        self.bubbles.Sidebar.SetVisible(library)
+        self.bubbles.Back.SetVisible(embed || player)
+        self.bubbles.Browser.SetVisible(embed)
+        if library {
+            self.App.SetSidebarVisible(cells.Read<windowState, bool>(self.state, fn(state windowState) bool { state.sidebarWanted }))
+        } else {
+            if (trim || embed || player) && self.App.SidebarVisible() { self.App.SetSidebarVisible(false) }
+        }
+        const uri = self.uri()
+        self.bubbles.TrimDone.SetVisible(trim)
+        self.bubbles.TrimExport.SetVisible(trim)
+        self.bubbles.Open.SetVisible(!trim && !embed && !library)
+        self.bubbles.Trim.SetVisible(player && text.StartsWith(uri, "file://"))
+        self.bubbles.Share.SetVisible(player && uri != "")
+    }
+
+    fn pageChanged(self) void {
+        self.updateMediaCommands()
+        self.syncBubbles()
+        const player = self.OnPlayer()
+        self.App.SetBubblesOnHover(player)
+        if !player { self.cancelHide() }
+        self.poke()
+    }
+
+    fn ensureTrim(self) TrimView {
+        const known = self.trimPage() else {
+            const page = NewTrimView()
+            const window = self.Clone()
+            discard page.LoadFailed.Connect(fn(message String) void capture($window) { window.notice(message) })
+            const kept = page.Clone()
+            self.trim.Edit(fn(&trim Option<TrimView>) void capture($kept) { trim = .Some(kept) })
+            discard self.parts.Stack.AddNamed(page.Root, "trim")
+            return page
+        }
+        known
+    }
+
+    /// Trims the open video, or asks for one.
+    fn EnterTrim(self) void {
+        const uri = self.uri()
+        if uri == "" || !self.OnPlayer() {
+            const window = self.Clone()
+            chooseMedia(self.App.Window, i18n.Tr("Choose a Video to Trim"), i18n.Tr("Trim"), fn(picked String) void capture($window) { window.startTrim(picked) })
+            return
+        }
+        self.startTrim(uri)
+    }
+
+    fn startTrim(self, uri String) void {
+        if self.Playing() { self.togglePlay() }
+        const page = self.ensureTrim()
+        page.OpenFile(uri)
+        self.App.SetTitle(i18n.Tr("Trim"))
+        const window = self.App.Window
+        const small = window.GetWidth() < 1100 || window.GetHeight() < 740
+        if small && !window.IsFullscreen() && !window.IsMaximized() {
+            window.SetDefaultSize(num.MaxInt(window.GetWidth(), 1100), num.MaxInt(window.GetHeight(), 740))
+        }
+        self.parts.Stack.SetVisibleChildName("trim")
+        discard page.Root.GrabFocus()
+    }
+
+    fn closeTrim(self) void {
+        const page = self.trimPage() else {
+            self.leaveTrim()
+            return
+        }
+        if !page.Modified() {
+            self.leaveTrim()
+            return
+        }
+        page.Stop()
+        const dialog = sinty.NewConfirmDialog(self.App.Window, i18n.Tr("Discard Trim Edits?"), "", i18n.Tr("Cuts, crop and clip changes are not exported."), i18n.Tr("Discard"), .Destructive)
+        const window = self.Clone()
+        dialog.OnResponse(fn(response sinty.ConfirmResponse) void capture($window) {
+            match response {
+                Primary: window.leaveTrim()
+                _: {}
+            }
+        })
+        dialog.Present()
+    }
+
+    fn leaveTrim(self) void {
+        match self.trimPage() {
+            Some(page): page.Stop()
+            None: {}
+        }
+        self.App.SetTitle(i18n.Tr("Videos"))
+        self.parts.Stack.SetVisibleChildName(if self.uri() != "" { "player" } else { self.restPage() })
+    }
+
+    /// Opens the export dialog for the clips of the trim page.
+    fn ExportTrim(self) void {
+        const page = self.trimPage() else { return }
+        if !page.HasMedia() { return }
+        page.Stop()
+        const first = page.Edits.Clip(0) else { return }
+        const dialog = NewExportDialog(self.App.Window, page.Edits, first.DisplayName())
+        const window = self.Clone()
+        const edited = page.Clone()
+        discard dialog.Exported.Connect(fn(path String) void capture($window, $edited) {
+            edited.SetModified(false)
+            const player = window.Clone()
+            const saved = text.Copy(path)
+            window.App.AddActionToast(i18n.Fill1(i18n.Tr("Saved %s"), gio.PathBasename(path)), i18n.Tr("Play"), 5, fn() void capture($player, $saved) {
+                player.leaveTrim()
+                player.OpenUri(gio.LocalFileUri(saved))
+            })
+        })
+        dialog.Open()
+    }
+
+    /// Opens files, by address, in the trim page.
+    fn OpenTrimFiles(self, uris texts.List) void {
+        if uris.Len() == 0 return
+        self.startTrim(uris.At(0))
+        const page = self.trimPage() else { return }
+        var index = 1
+        while index < uris.Len() {
+            page.AddFile(uris.At(index))
+            index += 1
+        }
+    }
+
+    fn OpenFileDialog(self) void {
+        const window = self.Clone()
+        chooseMedia(self.App.Window, i18n.Tr("Open Video"), i18n.Tr("Open"), fn(uri String) void capture($window) { window.OpenUri(uri) })
+    }
+
+    fn openAddressDialog(self) void {
+        const dialog = sinty.NewConfirmDialog(self.App.Window, i18n.Tr("Open Address"), "", i18n.Tr("Paste a link to a YouTube or PeerTube video, or to a video file."), i18n.Tr("Open"), .Suggested)
+        const group = sinty.NewPreferencesGroup("")
+        const entry = sinty.NewEntryRow(i18n.Tr("Address"), "")
+        group.AddRow(entry)
+        dialog.CustomArea().Append(group.Root)
+        dialog.SetPrimarySensitive(false)
+        entry.OnChanged(fn() void capture(dialog, entry) { dialog.SetPrimarySensitive(NormalizeAddress(entry.Text()).IsSome()) })
+        const typed = self.Library.Clone()
+        entry.OnEntryActivated(fn() void capture(dialog, entry, $typed) {
+            const address = entry.Text()
+            if !NormalizeAddress(address).IsSome() { return }
+            dialog.CloseDialog()
+            typed.OpenAddress(address)
+        })
+        const library = self.Library.Clone()
+        dialog.OnResponse(fn(response sinty.ConfirmResponse) void capture(entry, $library) {
+            match response {
+                Primary: library.OpenAddress(entry.Text())
+                _: {}
+            }
+        })
+        self.App.Window.GetClipboard().ReadText(fn(pasted String) void capture(dialog, entry) {
+            if entry.Text() != "" || !NormalizeAddress(pasted).IsSome() { return }
+            entry.SetText(texts.TrimSpace(pasted))
+            dialog.SetPrimarySensitive(true)
+        })
+        dialog.Present()
+        discard entry.GrabFocus()
+    }
+
+    fn pasteAddress(self) void {
+        const library = self.Library.Clone()
+        self.App.Window.GetClipboard().ReadText(fn(pasted String) void capture($library) {
+            if NormalizeAddress(pasted).IsSome() { library.OpenAddress(pasted) }
+        })
+    }
+
+    /// Goes on with the last video that was not finished, or asks for one.
+    fn ResumeLast(self) void {
+        const recent = NewVideoHistory().Recent(5)
+        var first = ""
+        var unfinished = ""
+        recent.Each(fn(index i32, entry HistoryEntry) void capture(&first, &unfinished) {
+            if index == 0 { first = text.Copy(entry.Uri) }
+            if unfinished == "" && entry.Resumable() { unfinished = text.Copy(entry.Uri) }
+        })
+        const picked = if unfinished != "" { unfinished } else { first }
+        if picked != "" {
+            self.OpenUri(picked)
+        } else {
+            self.OpenFileDialog()
+        }
+    }
+
+    fn shareContent(self) Option<services.ShareContent> {
+        const uri = self.uri()
+        if uri == "" return .None
+        const item = self.streamItem() else {
+            var uris = texts.NewList()
+            uris.Append(text.Copy(uri))
+            if text.StartsWith(uri, "file://") return .Some(services.ShareContentForFiles(uris))
+            return .Some(services.ShareContentForUris(uris, uriBasename(uri)))
+        }
+        if item.ExternalUrl == "" return .None
+        var pages = texts.NewList()
+        pages.Append(text.Copy(item.ExternalUrl))
+        .Some(services.ShareContentForUris(pages, item.Title))
+    }
+
+    fn addMoment(self) void {
+        const uri = self.uri()
+        if uri == "" || !sinty.NotesAvailable() { return }
+        const item = self.streamItem()
+        const target = cells.Peek<sources.MediaItem, String>(item, uri, fn(shown sources.MediaItem) String { text.Copy(shown.ExternalUrl) })
+        if target == "" || text.StartsWith(target, "videos-source:") { return }
+        const title = cells.Peek<sources.MediaItem, String>(item, uriBasename(uri), fn(shown sources.MediaItem) String { text.Copy(shown.Title) })
+        const seconds = num.IntOf(self.Player.Position() / second())
+        const window = self.Clone()
+        const picture = self.parts.Picture
+        sinty.PickNote(picture, picture.GetWidth() / 2, picture.GetHeight() / 2, fn(note String) void capture($window, $target, $title, seconds) {
+            window.writeMoment(target, title, seconds, note)
+        })
+    }
+
+    fn writeMoment(self, target String, title String, seconds i32, note String) void {
+        const link = "sinty-videos://moment?uri=" + gio.UriEscapeString(target, "", false) + "&t=" + format.I32(seconds)
+        const line = "[" + texts.Replace(title, "]", "") + ", " + momentTime(seconds) + "](" + link + ")\n"
+        const window = self.Clone()
+        sinty.AddToNote(note, title, line, fn(added Option<sinty.NoteRef>, problem String) void capture($window) {
+            if !added.IsSome() {
+                window.notice(problem)
+                return
+            }
+            cells.Look<sinty.NoteRef>(added, fn(kept sinty.NoteRef) void capture(window) {
+                const id = text.Copy(kept.Id)
+                window.App.AddActionToast(sinty.NoteAddedMessage(kept, i18n.Tr("Moment")), i18n.Tr("Open Notes"), 5, fn() void capture($id) {
+                    sinty.CallCapability(sinty.ContractNotes(), "Show", sinty.VariantTuple1(sinty.VariantText(id)), fn(answer Option<sinty.Variant>, failure String) void {
+                        discard answer
+                        if failure != "" { sit.Warning("videos", failure) }
+                    })
+                })
+            })
+        })
+    }
+
+    fn onKey(self, key u32, modifiers u32) bool {
+        const alt = modifiers & sit.ModifierTypeAltMask() != 0
+        if alt && key == sit.KeyLeft() && self.page() == "browse" {
+            self.Library.Browse.GoBack()
+            return true
+        }
+        if !self.OnPlayer() { return false }
+        self.poke()
+        if modifiers & (sit.ModifierTypeControlMask() | sit.ModifierTypeAltMask() | sit.ModifierTypeSuperMask()) != 0 { return false }
+        if key == sit.Keyspace() || key == sit.KeyKP_Space() {
+            self.togglePlay()
+            return true
+        }
+        if key == sit.KeyLeft() || key == sit.KeyRight() {
+            self.skip(if key == sit.KeyLeft() { -skipLength() } else { skipLength() })
+            return true
+        }
+        if key == sit.KeyUp() || key == sit.KeyDown() {
+            self.SetVolume(self.Player.Volume() + if key == sit.KeyUp() { 0.05 } else { -0.05 })
+            return true
+        }
+        if key == sit.Keyf() || key == sit.KeyF() {
+            self.App.ToggleFullscreen()
+            return true
+        }
+        if key == sit.Keym() || key == sit.KeyM() {
+            self.toggleMute()
+            return true
+        }
+        if key == sit.KeyEscape() { return self.App.LeaveFullscreen() }
+        false
+    }
+
+    fn onPasteKey(self, key u32, modifiers u32) bool {
+        if key != sit.Keyv() && key != sit.KeyV() { return false }
+        if modifiers & sit.ModifierTypeControlMask() == 0 || self.onTrim() { return false }
+        match self.App.Window.GetFocus() {
+            Some(focus): { if focus.AsEditable().IsSome() { return false } }
+            None: {}
+        }
+        self.pasteAddress()
+        true
+    }
+
+    fn onVideoClick(self, click sit.GestureClick, count i32, x f64, y f64) void {
+        const controls = self.parts.Controls
+        match self.parts.OverlayBox.Pick(x, y, sit.PickFlagsDefault()) {
+            Some(target): { if target.Same(controls) || target.IsAncestor(controls) { return } }
+            None: {}
+        }
+        self.dropTimer(fn(&state windowState) u32 {
+            const running = state.clickTimer
+            state.clickTimer = 0
+            running
+        })
+        if count == 2 {
+            self.App.ToggleFullscreen()
+            return
+        }
+        if count != 1 return
+        const touch = isTouch(click)
+        const window = self.Clone()
+        const timer = sit.AddTimeout(sit.PriorityDefault(), 250, fn() bool capture($window, touch) {
+            window.state.Edit(fn(&state windowState) void { state.clickTimer = 0 })
+            if !touch {
+                window.togglePlay()
+                return false
+            }
+            const chrome = cells.Read<windowState, bool>(window.state, fn(state windowState) bool { state.chromeVisible })
+            if chrome && window.Playing() {
+                window.cancelHide()
+                window.setChromeVisible(false)
+            } else {
+                window.poke()
+            }
+            false
+        })
+        self.state.Edit(fn(&state windowState) void capture(timer) { state.clickTimer = timer })
+    }
+
+    fn pointerMoved(self, x f64, y f64, entered bool) void {
+        const moved = cells.Change<windowState, bool>(self.state, fn(&state windowState) bool capture(x, y, entered) {
+            if !entered && num.Abs(x - state.lastX) < 1.0 && num.Abs(y - state.lastY) < 1.0 { return false }
+            state.lastX = x
+            state.lastY = y
+            true
+        })
+        if moved { self.poke() }
+    }
+
+    fn tick(self) void {
+        self.updatePosition()
+        const ticks = cells.Change<windowState, u32>(self.state, fn(&state windowState) u32 {
+            state.ticks += 1
+            state.ticks
+        })
+        if ticks % 20 == 0 && self.Playing() { self.savePosition() }
+        if ticks % 4 == 0 { self.mpris.Update() }
+    }
+
+    fn fullscreenChanged(self) void {
+        const full = self.App.Window.IsFullscreen()
+        self.setCommandState("fullscreen", gvariant.Bool(full))
+        self.parts.Fullscreen.SetIconName(if full { "view-restore-symbolic" } else { "view-fullscreen-symbolic" })
+        self.parts.Fullscreen.SetTooltipText(if full { i18n.Tr("Leave Fullscreen") } else { i18n.Tr("Fullscreen") })
+        self.poke()
+    }
+
+    fn onLibrary(self, event LibraryEvent) void {
+        match event {
+            PlayStream(order): self.playStream(order)
+            ShowPage(name): self.showPage(name)
+            Notice(message): self.notice(message)
+            Request(what): {
+                if what == "open-file" { self.OpenFileDialog() }
+                if what == "open-address" { self.openAddressDialog() }
+            }
+            AddressFailed(uri): {
+                const host = self.Library.Host.Clone()
+                const address = text.Copy(uri)
+                self.App.AddActionToast(i18n.Tr("Videos cannot play this address"), i18n.Tr("Open in Browser"), 5, fn() void capture($host, $address) { host.OpenExternal(address) })
+            }
+            HomeLoaded: self.homeLoaded()
+        }
+    }
+
+    fn homeLoaded(self) void {
+        const page = self.page()
+        const filled = self.Library.Home.HasContent()
+        if page == "welcome" && filled {
+            self.Library.Bin.SetActive(BinHome())
+            self.parts.Stack.SetVisibleChildName("home")
+            self.Library.Home.FocusStart()
+        }
+        if page == "home" && !filled { self.parts.Stack.SetVisibleChildName("welcome") }
+    }
+
+    /// What the media controls and the intents show about the open video.
+    fn Status(self) MprisStatus {
+        if self.onEmbed() {
+            const player = self.Library.Embed.Player() else {
+                return MprisStatus { Loaded = false Playing = false Uri = "" Title = "" Position = 0 Duration = 0 }
+            }
+            const state = player.State()
+            const title = cells.Peek<sources.MediaItem, String>(self.Library.Embed.Item(), "", fn(item sources.MediaItem) String { text.Copy(item.Title) })
+            return MprisStatus {
+                Loaded = true Playing = self.Library.Embed.Playing() Uri = self.Library.Embed.ExternalUri() Title = title
+                Position = state.PositionMs * 1000000 Duration = state.DurationMs * 1000000
+            }
+        }
+        const uri = self.uri()
+        const item = self.streamItem()
+        const address = cells.Peek<sources.MediaItem, String>(item, uri, fn(shown sources.MediaItem) String capture(uri) {
+            if shown.ExternalUrl != "" { text.Copy(shown.ExternalUrl) } else { text.Copy(uri) }
+        })
+        const title = cells.Peek<sources.MediaItem, String>(item, "", fn(shown sources.MediaItem) String { text.Copy(shown.Title) })
+        MprisStatus {
+            Loaded = self.OnPlayer() && uri != "" Playing = self.Playing() Uri = address Title = title
+            Position = self.Player.Position() Duration = self.Player.Duration()
+        }
+    }
+
+    /// Does what the media controls or an intent asks for.
+    fn Control(self, request MprisRequest) void {
+        const embedded = if self.onEmbed() { self.Library.Embed.Player() } else { .None }
+        match request {
+            SetPlaying(playing): {
+                if !self.Status().Loaded { return }
+                if self.onEmbed() {
+                    cells.Look<sources.EmbeddedPlayer>(embedded, fn(player sources.EmbeddedPlayer) void capture(playing) {
+                        if playing { player.Perform(.Play) } else { player.Perform(.Pause) }
+                    })
+                    return
+                }
+                if playing != self.Playing() { self.togglePlay() }
+            }
+            Stop: {
+                if self.onEmbed() {
+                    cells.Look<sources.EmbeddedPlayer>(embedded, fn(player sources.EmbeddedPlayer) void { player.Perform(.Pause) })
+                    return
+                }
+                self.stopPlayback()
+            }
+            SeekTo(position): {
+                if self.onEmbed() {
+                    cells.Look<sources.EmbeddedPlayer>(embedded, fn(player sources.EmbeddedPlayer) void capture(position) { player.Perform(.Seek(position / 1000000)) })
+                    return
+                }
+                self.Player.SeekTime(position)
+                self.updatePosition()
+            }
+            Raise: self.App.Present()
+            Quit: self.App.Window.Close()
+            OpenUri(uri): self.OpenUri(uri)
+        }
+    }
+
+    /// Keeps the place in the video and lets go of everything the window holds.
+    fn Shutdown(self) void {
+        self.savePosition()
+        self.mpris.Stop()
+        self.dropTimer(fn(&state windowState) u32 {
+            const running = state.resumeTimer
+            state.resumeTimer = 0
+            running
+        })
+        self.dropTimer(fn(&state windowState) u32 {
+            const running = state.positionTimer
+            state.positionTimer = 0
+            running
+        })
+        self.dropTimer(fn(&state windowState) u32 {
+            const running = state.clickTimer
+            state.clickTimer = 0
+            running
+        })
+        self.cancelHide()
+        match self.trimPage() {
+            Some(page): page.Shutdown()
+            None: {}
+        }
+        self.Library.Shutdown()
+        self.Player.Close()
+    }
+}
+
+fn mediaCommands() texts.List {
+    var names = texts.NewList()
+    names.Append("play-pause")
+    names.Append("stop")
+    names.Append("skip-back")
+    names.Append("skip-forward")
+    names.Append("volume-up")
+    names.Append("volume-down")
+    names.Append("share")
+    names.Append("add-moment")
+    names.Append("mute")
+    names.Append("rate")
+    names
+}
+
+fn momentTime(seconds i32) String {
+    const wide = i64.From(seconds)
+    const rest = twoDigits(wide % 60)
+    if seconds >= 3600 return format.I64(wide / 3600) + ":" + twoDigits(wide / 60 % 60) + ":" + rest
+    format.I64(wide / 60) + ":" + rest
+}
+
+fn isTouch(click sit.GestureClick) bool {
+    const device = click.GetCurrentEventDevice() else { return false }
+    match device.GetSource() {
+        Touchscreen: true
+        _: false
+    }
+}
+
+fn addWindowState(window sinty.AppWindow, name String, kind Option<String>, initial gvariant.Variant, $handler fn(Option<gvariant.Variant>) void) void {
+    const group = window.ApplicationWindow() else { return }
+    const command = sit.NewSimpleActionStateful(name, kind, initial)
+    discard command.OnActivate($handler)
+    group.AddAction(command)
+}
+
+fn installWindowCommands(window PlayerWindow) void {
+    const app = window.App
+    const closing = window.App.Window
+    app.AddCommand("close", fn() void capture(closing) { closing.Close() })
+    onCommand(window, "trim", fn(player PlayerWindow) void { player.EnterTrim() })
+    onCommand(window, "sidebar", fn(player PlayerWindow) void { player.toggleSidebar() })
+    onCommand(window, "open-address", fn(player PlayerWindow) void { player.openAddressDialog() })
+    onCommand(window, "search", fn(player PlayerWindow) void { player.search() })
+    onCommand(window, "play-pause", fn(player PlayerWindow) void { player.togglePlay() })
+    onCommand(window, "stop", fn(player PlayerWindow) void { player.stopPlayback() })
+    onCommand(window, "skip-back", fn(player PlayerWindow) void { player.skip(-skipLength()) })
+    onCommand(window, "skip-forward", fn(player PlayerWindow) void { player.skip(skipLength()) })
+    onCommand(window, "volume-up", fn(player PlayerWindow) void { player.SetVolume(player.Player.Volume() + 0.05) })
+    onCommand(window, "volume-down", fn(player PlayerWindow) void { player.SetVolume(player.Player.Volume() - 0.05) })
+    const shared = window.Clone()
+    services.AddShareAction(app, "share", fn() Option<services.ShareContent> capture($shared) { shared.shareContent() })
+    onCommand(window, "add-moment", fn(player PlayerWindow) void { player.addMoment() })
+    const muted = window.Clone()
+    addWindowState(app, "mute", .None, gvariant.Bool(false), fn(value Option<gvariant.Variant>) void capture($muted) {
+        discard value
+        muted.toggleMute()
+    })
+    onValue(window, "rate", "d", gvariant.Double(1.0), fn(player PlayerWindow, value gvariant.Variant) void { player.setRate(value.Double()) })
+    onValue(window, "subtitle", "i", gvariant.Int32(-1), fn(player PlayerWindow, value gvariant.Variant) void {
+        player.Player.SetCurrentSubtitle(num.IntOf(value.Signed()))
+        player.setCommandState("subtitle", value)
+    })
+    onValue(window, "audio-track", "i", gvariant.Int32(0), fn(player PlayerWindow, value gvariant.Variant) void {
+        player.Player.SetCurrentAudio(num.IntOf(value.Signed()))
+        player.setCommandState("audio-track", value)
+    })
+    const full = window.App
+    addWindowState(app, "fullscreen", .None, gvariant.Bool(false), fn(value Option<gvariant.Variant>) void capture(full) {
+        discard value
+        full.ToggleFullscreen()
+    })
+    window.updateMediaCommands()
+    window.syncVolume()
+}
+
+fn onCommand(window PlayerWindow, name String, $run fn(PlayerWindow) void) void {
+    const player = window.Clone()
+    window.App.AddCommand(name, fn() void capture($player, $run) { run(player) })
+}
+
+fn onValue(window PlayerWindow, name String, kind String, initial gvariant.Variant, $run fn(PlayerWindow, gvariant.Variant) void) void {
+    const player = window.Clone()
+    addWindowState(window.App, name, .Some(text.Copy(kind)), initial, fn(value Option<gvariant.Variant>) void capture($player, $run) {
+        cells.Look<gvariant.Variant>(value, fn(wanted gvariant.Variant) void capture(player, run) { run(player, wanted) })
+    })
+}
+
+fn onPlayerPress(button sit.Button, window PlayerWindow, $run fn(PlayerWindow) void) void {
+    const player = window.Clone()
+    discard button.OnClicked(fn() void capture($player, $run) { run(player) })
+}
+
+fn addPlayerBubbles(app sinty.AppWindow, host sinty.AppHost) playerBubbles {
+    const sidebar = app.AddBubbleIcon("sidebar-show-symbolic", i18n.Tr("Sidebar (F9)"), fn() void {})
+    const back = app.AddBubbleIcon("go-previous-symbolic", i18n.Tr("Back to Library"), fn() void {})
+    back.SetVisible(false)
+    const opener = app.AddBubbleIcon("document-open-symbolic", i18n.Tr("Open Video"), fn() void {})
+    const trim = app.AddBubbleIcon("edit-cut-symbolic", i18n.Tr("Trim"), fn() void {})
+    const share = app.AddBubbleIcon("singularity-share-symbolic", i18n.Tr("Share"), fn() void {})
+    const done = app.AddBubbleIcon("go-previous-symbolic", i18n.Tr("Close Trim"), fn() void {})
+    done.SetVisible(false)
+    const export = app.AddBubbleSuggested(i18n.Tr("Export…"), host.Emitter(), ExportTrimCode())
+    export.SetVisible(false)
+    const browser = app.AddBubbleIcon("web-browser-symbolic", i18n.Tr("Open in Browser"), fn() void {})
+    browser.SetVisible(false)
+    const together = app.AddBubbleLabel("", false)
+    together.SetTooltipText(i18n.Tr("People Watching"))
+    together.SetVisible(false)
+    playerBubbles {
+        Sidebar = sidebar Back = back Open = opener Trim = trim Share = share TrimDone = done TrimExport = export Browser = browser
+        Together = together Row = bubbleRow(opener)
+    }
+}
+
+fn connectBubbles(window PlayerWindow) void {
+    onPlayerPress(window.bubbles.Sidebar, window, fn(player PlayerWindow) void { player.toggleSidebar() })
+    onPlayerPress(window.bubbles.Back, window, fn(player PlayerWindow) void { player.backToLibrary() })
+    onPlayerPress(window.bubbles.Open, window, fn(player PlayerWindow) void { player.OpenFileDialog() })
+    onPlayerPress(window.bubbles.Trim, window, fn(player PlayerWindow) void { player.EnterTrim() })
+    onPlayerPress(window.bubbles.Share, window, fn(player PlayerWindow) void { player.showShareMenu() })
+    onPlayerPress(window.bubbles.TrimDone, window, fn(player PlayerWindow) void { player.closeTrim() })
+    onPlayerPress(window.bubbles.Browser, window, fn(player PlayerWindow) void {
+        const uri = player.Library.Embed.ExternalUri()
+        if uri != "" { player.Library.OpenUri(uri) }
+    })
+    onPlayerPress(window.parts.ErrorButton, window, fn(player PlayerWindow) void { player.OpenFileDialog() })
+    const people = sit.NewGestureClick()
+    const shown = window.Clone()
+    discard people.OnReleased(fn(count i32, x f64, y f64) void capture($shown) {
+        discard count
+        discard x
+        discard y
+        shown.showPeopleMenu()
+    })
+    window.bubbles.Together.AddController(people)
+}
+
+fn fillWelcome(window PlayerWindow) void {
+    const page = window.parts.Welcome
+    const opened = window.Clone()
+    page.AddAction("folder-open", i18n.Tr("Open Video"), i18n.Tr("Open a video or audio file from your device"), fn() void capture($opened) { opened.OpenFileDialog() })
+    const trimmed = window.Clone()
+    page.AddAction("video-trim", i18n.Tr("Trim a Video"), i18n.Tr("Cut, crop and join clips, then export them for the web"), fn() void capture($trimmed) { trimmed.EnterTrim() })
+    const addressed = window.Clone()
+    page.AddAction("singularity-share-link", i18n.Tr("Open Address"), i18n.Tr("Play a YouTube or PeerTube link, or a video on the web"), fn() void capture($addressed) { addressed.openAddressDialog() })
+    const accounts = window.Library.Clone()
+    page.AddAction("singularity-account-generic", i18n.Tr("Add a Video Service"), i18n.Tr("Connect YouTube, Jellyfin or Nextcloud in Online Accounts"), fn() void capture($accounts) { accounts.OpenUri("settings:accounts") })
+}
+
+fn connectControls(window PlayerWindow) void {
+    const scrubbed = window.Clone()
+    discard window.seek.Seek.Connect(fn(request SeekRequest) void capture($scrubbed) {
+        scrubbed.onScrub(request)
+        scrubbed.poke()
+    })
+    onPlayerPress(window.parts.Remaining, window, fn(player PlayerWindow) void {
+        const remaining = cells.Change<windowState, bool>(player.state, fn(&state windowState) bool {
+            state.showRemaining = !state.showRemaining
+            state.showRemaining
+        })
+        player.parts.Remaining.SetTooltipText(if remaining { i18n.Tr("Show Total Time") } else { i18n.Tr("Show Remaining Time") })
+        player.updatePosition()
+    })
+    const volumed = window.Clone()
+    discard window.parts.VolumeScale.OnValueChanged(fn() void capture($volumed) {
+        if cells.Read<windowState, bool>(volumed.state, fn(state windowState) bool { state.syncingVolume }) { return }
+        volumed.SetVolume(volumed.parts.VolumeScale.GetValue() / 100.0)
+    })
+    const wheel = sit.NewEventControllerScroll(sit.EventControllerScrollFlagsVertical())
+    const scrolled = window.Clone()
+    discard wheel.OnScroll(fn(dx f64, dy f64) bool capture($scrolled) {
+        discard dx
+        scrolled.SetVolume(scrolled.Player.Volume() - dy * 0.05)
+        true
+    })
+    window.parts.Volume.AddController(wheel)
+    pokeWhenOpened(window.parts.Volume, window)
+    pokeWhenOpened(window.parts.Tracks, window)
+    pokeWhenOpened(window.parts.Speed, window)
+    const hover = sit.NewEventControllerMotion()
+    const entered = window.Clone()
+    discard hover.OnEnter(fn(x f64, y f64) void capture($entered) {
+        discard x
+        discard y
+        entered.state.Edit(fn(&state windowState) void { state.pointerOnControls = true })
+    })
+    const left = window.Clone()
+    discard hover.OnLeave(fn() void capture($left) {
+        left.state.Edit(fn(&state windowState) void { state.pointerOnControls = false })
+        left.poke()
+    })
+    window.parts.Controls.AddController(hover)
+    const click = sit.NewGestureClick()
+    const clicked = window.Clone()
+    discard click.OnPressed(fn(count i32, x f64, y f64) void capture($clicked, click) { clicked.onVideoClick(click, count, x, y) })
+    window.parts.OverlayBox.AddController(click)
+    const folded = window.Clone()
+    window.parts.Hinge.OnTabletopChanged(fn(tabletop bool) void capture($folded) {
+        if !tabletop {
+            folded.scheduleHide()
+            return
+        }
+        folded.cancelHide()
+        folded.setChromeVisible(true)
+    })
+    match window.Player.Paintable() {
+        Some(paintable): {
+            const sized = window.Clone()
+            discard paintable.OnInvalidateSize(fn() void capture($sized) { sized.autoResize() })
+        }
+        None: {}
+    }
+    const placed = window.Clone()
+    discard window.parts.Picture.OnAllocated(fn() void capture($placed) { placed.placeText() })
+}
+
+fn pokeWhenOpened(button sit.MenuButton, window PlayerWindow) void {
+    const player = window.Clone()
+    discard button.OnNotify("active", fn() void capture($player) { player.poke() })
+}
+
+fn connectWindow(window PlayerWindow) void {
+    const root = window.App.Window
+    const motion = sit.NewEventControllerMotion()
+    const entered = window.Clone()
+    discard motion.OnEnter(fn(x f64, y f64) void capture($entered) { entered.pointerMoved(x, y, true) })
+    const moved = window.Clone()
+    discard motion.OnMotion(fn(x f64, y f64) void capture($moved) { moved.pointerMoved(x, y, false) })
+    root.AddController(motion)
+    const keys = sit.NewEventControllerKey()
+    keys.SetPropagationPhase(.Capture)
+    const pressed = window.Clone()
+    discard keys.OnKeyPressed(fn(key u32, code u32, modifiers u32) bool capture($pressed) {
+        discard code
+        pressed.onKey(key, modifiers)
+    })
+    root.AddController(keys)
+    const paste = sit.NewEventControllerKey()
+    paste.SetPropagationPhase(.Bubble)
+    const pasted = window.Clone()
+    discard paste.OnKeyPressed(fn(key u32, code u32, modifiers u32) bool capture($pasted) {
+        discard code
+        pasted.onPasteKey(key, modifiers)
+    })
+    root.AddController(paste)
+    const paged = window.Clone()
+    discard window.parts.Stack.OnVisibleChildName(fn() void capture($paged) { paged.pageChanged() })
+    const full = window.Clone()
+    discard root.OnNotify("fullscreened", fn() void capture($full) { full.fullscreenChanged() })
+    const ticking = window.Clone()
+    const timer = sit.AddTimeout(sit.PriorityDefault(), 250, fn() bool capture($ticking) {
+        ticking.tick()
+        true
+    })
+    window.state.Edit(fn(&state windowState) void capture(timer) { state.positionTimer = timer })
+    const closing = window.Clone()
+    discard root.OnCloseRequest(fn() bool capture($closing) {
+        closing.stopTogether()
+        closing.Shutdown()
+        false
+    })
+    const played = window.Clone()
+    discard window.Player.Events.Connect(fn(event PlayerEvent) void capture($played) { played.onPlayer(event) })
+    const library = window.Clone()
+    discard window.Library.Events.Connect(fn(event LibraryEvent) void capture($library) { library.onLibrary(event) })
+    const embedded = window.mpris.Clone()
+    discard window.Library.Embed.StateChanged.Connect(fn() void capture($embedded) { embedded.Update() })
+}
+
+/// Makes the window; the caller shows it.
+fn NewPlayerWindow(host sinty.AppHost) PlayerWindow {
+    const app = host.NewWindow(i18n.Tr("Videos"), 960, 540)
+    app.Window.AddCssClass("videos-window")
+    const player = NewGstPlayer()
+    const seek = NewSeekBar()
+    const parts = newPlayerParts(player, seek)
+    const status = cells.NewCell<Option<PlayerWindow>>(.None)
+    const asked = status.Clone()
+    const mpris = NewVideosMpris(fn() MprisStatus capture($asked) {
+        const none = MprisStatus { Loaded = false Playing = false Uri = "" Title = "" Position = 0 Duration = 0 }
+        const window = cells.Read<Option<PlayerWindow>, Option<PlayerWindow>>(asked, fn(kept Option<PlayerWindow>) Option<PlayerWindow> {
+            cells.Peek<PlayerWindow, Option<PlayerWindow>>(kept, .None, fn(found PlayerWindow) Option<PlayerWindow> { .Some(found.Clone()) })
+        }) else { return none }
+        window.Status()
+    })
+    const recognizes = textrecognition.DefaultRecognizer().Available()
+    const session Option<textrecognition.LiveTextSession> = if recognizes { .Some(textrecognition.NewLiveTextSession()) } else { .None }
+    cells.Look<textrecognition.LiveTextSession>(session, fn(live textrecognition.LiveTextSession) void capture(parts) { placeLiveText(parts.Overlay, live) })
+    const bubbles = addPlayerBubbles(app, host)
+    const library = NewVideoLibrary(app)
+    const window = PlayerWindow {
+        App = app Player = player Library = library parts = parts bubbles = bubbles seek = seek mpris = mpris
+        live = cells.NewCell<Option<textrecognition.LiveTextSession>>($session) trim = cells.NewCell<Option<TrimView>>(.None)
+        state = cells.NewCell<windowState>(freshWindowState())
+    }
+    const known = window.Clone()
+    status.Edit(fn(&kept Option<PlayerWindow>) void capture($known) { kept = .Some(known) })
+    const stack = parts.Stack
+    discard stack.AddNamed(parts.Welcome.Root, "welcome")
+    discard stack.AddNamed(parts.Hinge.Widget, "player")
+    discard stack.AddNamed(parts.ErrorPage.Root, "error")
+    discard stack.AddNamed(window.Library.Browse.Root, "browse")
+    discard stack.AddNamed(window.Library.Embed.Root, "embed")
+    discard stack.AddNamed(window.Library.Home.Root, "home")
+    app.SetSidebar(window.Library.Bin.Bar.Root)
+    app.SetContent(stack)
+    app.SetBubblesOnHover(false)
+    fillWelcome(window)
+    connectBubbles(window)
+    connectControls(window)
+    installWindowCommands(window)
+    connectWindow(window)
+    window.syncBubbles()
+    window.Library.ReloadHome()
+    const controlled = window.Clone()
+    window.mpris.Start(fn(request MprisRequest) void capture($controlled) { controlled.Control(request) })
+    window
+}

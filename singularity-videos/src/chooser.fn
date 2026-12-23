@@ -1,0 +1,40 @@
+package main
+
+import sinty.i18n as i18n
+import sit
+
+/// Asks for one media file; the handler gets its address.
+fn chooseMedia(parent sit.Window, title String, accept String, $chosen fn(String) void) void {
+    const dialog = mediaDialog(title, accept)
+    dialog.OpenAsync(.Some(parent), .None, fn(asked sit.FileDialog, $result sit.FileDialogResult) void capture($chosen) {
+        const uri = asked.OpenFinish($result) else { return }
+        chosen(uri)
+    })
+}
+
+/// Asks for any number of media files; the handler gets the address of each one.
+fn chooseMediaFiles(parent sit.Window, title String, accept String, $chosen fn(String) void) void {
+    const dialog = mediaDialog(title, accept)
+    dialog.OpenMultipleAsync(.Some(parent), .None, fn(asked sit.FileDialog, $result sit.FileDialogResult) void capture($chosen) {
+        const picked = asked.OpenMultipleFinish($result) else { return }
+        var uris = $picked
+        while true {
+            const uri = uris.PopFront() else { return }
+            chosen(uri)
+        }
+    })
+}
+
+fn mediaDialog(title String, accept String) sit.FileDialog {
+    const dialog = sit.NewFileDialog()
+    dialog.SetTitle(title)
+    dialog.SetAcceptLabel(accept)
+    dialog.SetModal(true)
+    const filter = sit.NewFileFilter()
+    filter.AddMimeType("video/*")
+    filter.AddMimeType("audio/*")
+    filter.SetName(i18n.Tr("Media Files"))
+    dialog.SetFilters([filter])
+    dialog.SetDefaultFilter(filter)
+    dialog
+}

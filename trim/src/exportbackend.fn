@@ -1,0 +1,121 @@
+package trim
+
+import sinty
+import sinty.cells
+import sit
+import sit.gio as gio
+import std.text
+import texts
+
+/// The backend an export uses.
+struct ExportChoice {
+    useGes bool
+
+    fn Id(self) String {
+        if self.useGes return "ges"
+        "pipeline"
+    }
+}
+
+/// The backends this system can use.
+fn ExportBackends() texts.List {
+    var ids = texts.NewList()
+    ids.Append("pipeline")
+    if gesUsable() { ids.Append("ges") }
+    ids
+}
+
+/// Picks the named backend; an empty name follows the configuration.
+fn ChooseExportBackend(prefer String) ExportChoice {
+    const choice = if text.ByteLen(prefer) > 0 { text.Copy(prefer) } else { LoadExportConfig().Backend() }
+    if (choice == "ges" || choice == "auto") && gesUsable() return ExportChoice { useGes = true }
+    if choice == "ges" { sit.Warning("singularity-videos", "videos: the GES export backend is not available, using the pipeline backend") }
+    ExportChoice { useGes = false }
+}
+
+/// Runs an export to its end on the calling thread. An unfinished file is removed.
+fn RunExport(plan ExportPlan, progress ExportProgress) ExportResult {
+    const result = if plan.useGes { runGesExport(plan, progress) } else { runPipelineExport(plan, progress) }
+    if !result.Complete && text.ByteLen(plan.path) > 0 { discard gio.Unlink(plan.path) }
+    result
+}
+
+struct exportState {
+    running bool
+    tick u32
+    output String
+    progress ExportProgress
+}
+
+/// Runs exports in a worker and reports on the interface thread. Clones are the same exporter.
+struct Exporter {
+    state cells.Cell<exportState>
+    progressed cells.Signal<f64>
+    finished cells.Signal<ExportResult>
+
+    fn Clone(self) Exporter {
+        Exporter { state = self.state.Clone() progressed = self.progressed.Clone() finished = self.finished.Clone() }
+    }
+
+    /// Runs a handler with the share done, ten times a second and at the end.
+    fn OnProgress(self, $handler fn(f64) void) u64 {
+        self.progressed.Connect($handler)
+    }
+
+    fn OnFinished(self, $handler fn(ExportResult) void) u64 {
+        self.finished.Connect($handler)
+    }
+
+    fn Running(self) bool {
+        cells.Read<exportState, bool>(self.state, fn(state exportState) bool { state.running })
+    }
+
+    fn OutputPath(self) String {
+        cells.Read<exportState, String>(self.state, fn(state exportState) String { text.Copy(state.output) })
+    }
+
+    fn Start(self, $plan ExportPlan) void {
+        const progress = NewExportProgress()
+        const shown = progress.Clone()
+        const ticker = self.Clone()
+        const tick = sit.AddTimeout(sit.PriorityDefault(), 100, $fn() bool capture($ticker, $shown) {
+            ticker.progressed.Emit(shown.Fraction())
+            true
+        })
+        const kept = progress.Clone()
+        const path = plan.Path()
+        self.state.Edit(fn(&state exportState) void capture(tick, $kept, $path) {
+            state.running = true
+            state.tick = tick
+            state.output = path + ""
+            state.progress = kept.Clone()
+        })
+        const ended = self.Clone()
+        discard sinty.RunWithResult<ExportResult>(
+            fn() ExportResult capture($plan, $progress) { RunExport(plan, progress) },
+            fn(result ExportResult) void capture($ended) { ended.finish(result) }
+        )
+    }
+
+    fn finish(self, result ExportResult) void {
+        const tick = cells.Change<exportState, u32>(self.state, fn(&state exportState) u32 {
+            state.running = false
+            replace state.tick with 0
+        })
+        if tick != 0 { discard sit.RemoveSource(tick) }
+        if result.Complete { self.progressed.Emit(1.0) }
+        self.finished.Emit(result)
+    }
+
+    fn Cancel(self) void {
+        self.state.With(fn(state exportState) void { state.progress.Cancel() })
+    }
+}
+
+fn NewExporter() Exporter {
+    Exporter {
+        state = cells.NewCell<exportState>(exportState { running = false tick = 0 output = "" progress = NewExportProgress() })
+        progressed = cells.NewSignal<f64>()
+        finished = cells.NewSignal<ExportResult>()
+    }
+}

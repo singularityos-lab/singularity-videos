@@ -1,0 +1,218 @@
+package main
+
+import sinty
+import sinty.numeric as num
+import sit.gio as gio
+import std.format
+import std.json
+import std.text
+import texts
+
+fn controlNames() texts.List { texts.Split("play,pause,toggle,stop,seek,skip", 44) }
+
+fn defaultHistoryLimit() i64 { 20 }
+
+/// Nanoseconds as seconds with one decimal.
+fn secondsJson(time i64) String {
+    if time <= 0 return "0"
+    const tenths = (time + 50000000) / 100000000
+    if tenths % 10 == 0 return format.I64(tenths / 10)
+    format.I64(tenths / 10) + "." + format.I64(tenths % 10)
+}
+
+/// A value rounded to hundredths.
+fn hundredthsJson(value f64) String {
+    const hundredths = num.LongOfReal(value * 100.0 + 0.5)
+    const rest = hundredths % 100
+    if rest == 0 return format.I64(hundredths / 100)
+    if rest % 10 == 0 return format.I64(hundredths / 100) + "." + format.I64(rest / 10)
+    format.I64(hundredths / 100) + "." + twoDigits(rest)
+}
+
+fn boolJson(value bool) String { if value { "true" } else { "false" } }
+
+fn namesJson(names texts.List) String {
+    var quoted = texts.NewList()
+    var index = 0
+    while index < names.Len() {
+        quoted.Append(texts.JSONText(names.At(index)))
+        index += 1
+    }
+    "[" + texts.Join(quoted, ",") + "]"
+}
+
+fn statusJson(window PlayerWindow) String {
+    const status = window.Status()
+    var fields = texts.NewList()
+    fields.Append("\"loaded\":" + boolJson(status.Loaded))
+    if status.Loaded {
+        const title = if status.Title == "" && status.Uri != "" { withoutExtension(uriBasename(status.Uri)) } else { status.Title + "" }
+        fields.Append("\"uri\":" + texts.JSONText(status.Uri))
+        fields.Append("\"title\":" + texts.JSONText(title))
+        fields.Append("\"playing\":" + boolJson(status.Playing))
+        fields.Append("\"position\":" + secondsJson(status.Position))
+        fields.Append("\"duration\":" + secondsJson(status.Duration))
+    }
+    const player = window.Player.Clone()
+    fields.Append("\"volume\":" + hundredthsJson(player.Volume()))
+    fields.Append("\"muted\":" + boolJson(player.Muted()))
+    fields.Append("\"rate\":" + texts.Replace(rateLabel(player.Rate()), "×", ""))
+    fields.Append("\"fullscreen\":" + boolJson(window.App.Window.IsFullscreen()))
+    if status.Loaded && window.OnPlayer() {
+        fields.Append("\"audio_tracks\":" + namesJson(player.AudioTracks()))
+        fields.Append("\"audio_track\":" + format.I32(player.CurrentAudio()))
+        fields.Append("\"subtitle_tracks\":" + namesJson(player.SubtitleTracks()))
+        fields.Append("\"subtitle_track\":" + format.I32(player.CurrentSubtitle()))
+    }
+    "{" + texts.Join(fields, ",") + "}"
+}
+
+/// The address an intent asks to open, or why it cannot be opened.
+fn askedAddress(&arguments json.Object) Result<String, IntentProblem> {
+    const path = sinty.AgentText(&arguments, "path")
+    const url = sinty.AgentText(&arguments, "url")
+    if path != "" {
+        if !sinty.FileExists(path) || sinty.IsFolder(path) { return .Err(IntentProblem { failure = .NotFound message = path + " does not exist" }) }
+        return .Ok(gio.LocalFileUri(path))
+    }
+    if url == "" return .Err(IntentProblem { failure = .InvalidArgument message = "give a path or a url" })
+    const colon = texts.IndexOf(url, ":")
+    const scheme = if colon > 0 { texts.Slice(url, 0, colon) } else { "" }
+    if scheme != "http" && scheme != "https" && scheme != "file" {
+        return .Err(IntentProblem { failure = .InvalidArgument message = "only http, https and file addresses can be opened" })
+    }
+    .Ok(url)
+}
+
+/// Why an intent could not run.
+struct IntentProblem {
+    failure sinty.IntentFailure
+    message String
+}
+
+fn failed(call sinty.AgentCall, problem IntentProblem) void { sinty.FailIntent(call, problem.failure, problem.message) }
+
+fn noVideo() IntentProblem { IntentProblem { failure = .Failed message = "no video is open" } }
+
+fn answerOpen(holder WindowHolder, call sinty.AgentCall) void {
+    var arguments = sinty.AgentArguments(call)
+    const uri = askedAddress(&arguments) else problem {
+        failed(call, problem)
+        return
+    }
+    const window = holder.Ensure()
+    window.OpenUri(uri)
+    sinty.ReplyIntent(call, statusJson(window))
+}
+
+fn answerControl(holder WindowHolder, call sinty.AgentCall) void {
+    var arguments = sinty.AgentArguments(call)
+    const wanted = sinty.AgentText(&arguments, "action")
+    const amount = sinty.AgentRaw(&arguments, "seconds")
+    if !controlNames().Contains(wanted) {
+        failed(call, IntentProblem { failure = .InvalidArgument message = "unknown action " + wanted })
+        return
+    }
+    const window = holder.Ensure()
+    const status = window.Status()
+    if !status.Loaded {
+        failed(call, noVideo())
+        return
+    }
+    if wanted == "play" { window.Control(.SetPlaying(true)) }
+    if wanted == "pause" { window.Control(.SetPlaying(false)) }
+    if wanted == "toggle" { window.Control(.SetPlaying(!status.Playing)) }
+    if wanted == "stop" { window.Control(.Stop) }
+    if wanted == "seek" || wanted == "skip" {
+        const seconds = num.ParseReal(amount) else {
+            failed(call, IntentProblem { failure = .InvalidArgument message = wanted + " needs seconds" })
+            return
+        }
+        var target = num.LongOfReal(seconds * 1000000000.0)
+        if wanted == "skip" { target += status.Position }
+        if status.Duration > 0 && target > status.Duration { target = status.Duration }
+        window.Control(.SeekTo(if target > 0 { target } else { 0 }))
+    }
+    sinty.ReplyIntent(call, statusJson(window))
+}
+
+fn answerSettings(holder WindowHolder, call sinty.AgentCall) void {
+    var arguments = sinty.AgentArguments(call)
+    const audio = sinty.AgentRaw(&arguments, "audio_track")
+    const subtitle = sinty.AgentRaw(&arguments, "subtitle_track")
+    const rate = sinty.AgentRaw(&arguments, "rate")
+    const volume = sinty.AgentRaw(&arguments, "volume")
+    const muted = sinty.AgentRaw(&arguments, "muted")
+    const full = sinty.AgentRaw(&arguments, "fullscreen")
+    const window = holder.Ensure()
+    const player = window.Player.Clone()
+    if (audio != "" || subtitle != "") && !window.Status().Loaded {
+        failed(call, noVideo())
+        return
+    }
+    if audio != "" {
+        const index = num.Int(num.ParseReal(audio) else { -1.0 })
+        if index < 0 || index >= player.AudioTracks().Len() {
+            failed(call, IntentProblem { failure = .NotFound message = "the video has no audio track " + format.I32(index) })
+            return
+        }
+        window.chooseTrack("audio-track", index)
+    }
+    if subtitle != "" {
+        const index = num.Int(num.ParseReal(subtitle) else { -2.0 })
+        if index < -1 || index >= player.SubtitleTracks().Len() {
+            failed(call, IntentProblem { failure = .NotFound message = "the video has no subtitle track " + format.I32(index) })
+            return
+        }
+        window.chooseTrack("subtitle", index)
+    }
+    if rate != "" {
+        const speed = num.ParseReal(rate) else { 0.0 }
+        if speed < 0.25 || speed > 4.0 {
+            failed(call, IntentProblem { failure = .InvalidArgument message = "the speed must be between 0.25 and 4" })
+            return
+        }
+        if window.OnPlayer() { window.setRate(speed) }
+    }
+    if volume != "" { window.SetVolume(num.ParseReal(volume) else { window.Player.Volume() }) }
+    if muted != "" { window.SetMuted(muted == "true") }
+    if full == "true" { window.App.Window.Fullscreen() }
+    if full == "false" { discard window.App.LeaveFullscreen() }
+    sinty.ReplyIntent(call, statusJson(window))
+}
+
+fn answerHistory(holder WindowHolder, call sinty.AgentCall) void {
+    var arguments = sinty.AgentArguments(call)
+    const limit = num.IntOf(sinty.AgentNumber(&arguments, "limit", defaultHistoryLimit(), 1, 200))
+    discard holder.Ensure()
+    var videos = texts.NewList()
+    NewVideoHistory().Recent(limit).Each(fn(index i32, entry HistoryEntry) void capture(&videos) {
+        discard index
+        videos.Append("{\"title\":" + texts.JSONText(entry.Title()) + ",\"uri\":" + texts.JSONText(entry.Uri) + ",\"position\":" + secondsJson(entry.Position) +
+            ",\"duration\":" + secondsJson(entry.Duration) + ",\"resumable\":" + boolJson(entry.Resumable()) + "}")
+    })
+    sinty.ReplyIntent(call, "{\"enabled\":" + boolJson(sinty.FileHistoryEnabled()) + ",\"videos\":[" + texts.Join(videos, ",") + "]}")
+}
+
+/// Declares what the assistant of the desktop may ask of Videos.
+fn InstallIntents(host sinty.AppHost, holder WindowHolder) void {
+    const status = holder.Clone()
+    host.AddIntent("videos_status", "Read the open video: title, address, playing state, position, duration, volume, speed, fullscreen, and its audio and subtitle tracks.",
+        "{\"type\":\"object\",\"properties\":{}}", .Read, fn(call sinty.AgentCall) void capture($status) { sinty.ReplyIntent(call, statusJson(status.Ensure())) })
+    const opening = holder.Clone()
+    host.AddIntent("videos_open", "Open and play a video file by path or a video address (http, https). Resumes from where it was left when the history has it.",
+        "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"url\":{\"type\":\"string\"}}}", .Undoable,
+        fn(call sinty.AgentCall) void capture($opening) { answerOpen(opening, call) })
+    const control = holder.Clone()
+    host.AddIntent("videos_control", "Control playback: play, pause, toggle, stop, seek to a position in seconds, or skip forward or back by seconds.",
+        "{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\",\"enum\":" + namesJson(controlNames()) + "},\"seconds\":{\"type\":\"number\"}},\"required\":[\"action\"]}",
+        .Undoable, fn(call sinty.AgentCall) void capture($control) { answerControl(control, call) })
+    const settings = holder.Clone()
+    host.AddIntent("videos_settings", "Change the volume from 0 to 1, mute, playback speed from 0.25 to 4, fullscreen, the audio track, or the subtitle track (-1 turns subtitles off).",
+        "{\"type\":\"object\",\"properties\":{\"volume\":{\"type\":\"number\"},\"muted\":{\"type\":\"boolean\"},\"rate\":{\"type\":\"number\"},\"fullscreen\":{\"type\":\"boolean\"},\"audio_track\":{\"type\":\"integer\"},\"subtitle_track\":{\"type\":\"integer\"}}}",
+        .Undoable, fn(call sinty.AgentCall) void capture($settings) { answerSettings(settings, call) })
+    const history = holder.Clone()
+    host.AddIntent("videos_history", "List the videos watched recently, newest first, with where playback stopped.",
+        "{\"type\":\"object\",\"properties\":{\"limit\":{\"type\":\"integer\"}}}", .Read,
+        fn(call sinty.AgentCall) void capture($history) { answerHistory(history, call) })
+}

@@ -1,0 +1,727 @@
+package trim
+
+import sinty
+import sinty.cells
+import sinty.collections as col
+import sinty.numeric as num
+import sit.gio as gio
+import std.format
+import std.text
+
+/// Nanoseconds in a second.
+fn SecondNs() i64 { 1000000000 }
+
+fn smaller(left i64, right i64) i64 {
+    if left < right return left
+    right
+}
+
+fn larger(left i64, right i64) i64 {
+    if left > right return left
+    right
+}
+
+fn within(value i64, low i64, high i64) i64 {
+    smaller(larger(value, low), high)
+}
+
+/// Turns a real number into a whole one, dropping the fraction.
+fn whole64(value f64) i64 {
+    const converted = i64.From(num.Trunc(value)) else { return 0 }
+    converted
+}
+
+/// A stretch of time, start before end.
+struct TimeRange implements col.Cloner<TimeRange> {
+    Start i64
+    End i64
+
+    fn Clone(self) TimeRange {
+        TimeRange { Start = self.Start End = self.End }
+    }
+
+    fn Length(self) i64 {
+        self.End - self.Start
+    }
+
+    fn Contains(self, time i64) bool {
+        time >= self.Start && time < self.End
+    }
+}
+
+fn NewTimeRange(start i64, end i64) TimeRange {
+    TimeRange { Start = smaller(start, end) End = larger(start, end) }
+}
+
+/// A piece of a clip that is kept, and where it lands in the output.
+struct Segment implements col.Cloner<Segment> {
+    ClipIndex i32
+    Uri String
+    Start i64
+    End i64
+    OutputOffset i64
+
+    fn Clone(self) Segment {
+        Segment { ClipIndex = self.ClipIndex Uri = text.Copy(self.Uri) Start = self.Start End = self.End OutputOffset = self.OutputOffset }
+    }
+
+    fn Length(self) i64 {
+        self.End - self.Start
+    }
+}
+
+struct clipRecord {
+    uri String
+    duration i64
+    width i32
+    height i32
+    storageWidth i32
+    fpsNum i32
+    fpsDen i32
+    hasVideo bool
+    hasAudio bool
+    inPoint i64
+    outPoint i64
+    cuts col.Vec<TimeRange>
+}
+
+/// A file in the edit with its trim points and cuts. Clones are the same clip.
+struct EditClip implements col.Cloner<EditClip> {
+    record cells.Cell<clipRecord>
+
+    fn Clone(self) EditClip {
+        EditClip { record = self.record.Clone() }
+    }
+
+    fn Same(self, other EditClip) bool {
+        self.record.Same(other.record)
+    }
+
+    fn Uri(self) String {
+        cells.Read<clipRecord, String>(self.record, fn(clip clipRecord) String { text.Copy(clip.uri) })
+    }
+
+    fn whole(self, read fn(clipRecord) i64) i64 {
+        cells.Read<clipRecord, i64>(self.record, read)
+    }
+
+    fn small(self, read fn(clipRecord) i32) i32 {
+        cells.Read<clipRecord, i32>(self.record, read)
+    }
+
+    fn Duration(self) i64 { self.whole(fn(clip clipRecord) i64 { clip.duration }) }
+
+    fn InPoint(self) i64 { self.whole(fn(clip clipRecord) i64 { clip.inPoint }) }
+
+    fn OutPoint(self) i64 { self.whole(fn(clip clipRecord) i64 { clip.outPoint }) }
+
+    fn Width(self) i32 { self.small(fn(clip clipRecord) i32 { clip.width }) }
+
+    fn Height(self) i32 { self.small(fn(clip clipRecord) i32 { clip.height }) }
+
+    fn StorageWidth(self) i32 { self.small(fn(clip clipRecord) i32 { clip.storageWidth }) }
+
+    fn FpsNum(self) i32 { self.small(fn(clip clipRecord) i32 { clip.fpsNum }) }
+
+    fn FpsDen(self) i32 { self.small(fn(clip clipRecord) i32 { clip.fpsDen }) }
+
+    fn HasVideo(self) bool { cells.Read<clipRecord, bool>(self.record, fn(clip clipRecord) bool { clip.hasVideo }) }
+
+    fn HasAudio(self) bool { cells.Read<clipRecord, bool>(self.record, fn(clip clipRecord) bool { clip.hasAudio }) }
+
+    fn SetSize(self, width i32, height i32) void {
+        self.record.Edit(fn(&clip clipRecord) void capture(width, height) {
+            clip.width = width
+            clip.height = height
+        })
+    }
+
+    fn SetStorageWidth(self, width i32) void {
+        self.record.Edit(fn(&clip clipRecord) void capture(width) { clip.storageWidth = width })
+    }
+
+    fn SetRate(self, frames i32, den i32) void {
+        self.record.Edit(fn(&clip clipRecord) void capture(frames, den) {
+            clip.fpsNum = frames
+            clip.fpsDen = den
+        })
+    }
+
+    fn SetStreams(self, video bool, audio bool) void {
+        self.record.Edit(fn(&clip clipRecord) void capture(video, audio) {
+            clip.hasVideo = video
+            clip.hasAudio = audio
+        })
+    }
+
+    /// The width of the stored picture, before its pixels are made square.
+    fn PixelWidth(self) i32 {
+        const storage = self.StorageWidth()
+        if storage > 0 return storage
+        self.Width()
+    }
+
+    fn DisplayName(self) String {
+        const uri = self.Uri()
+        const plain = match gio.UriUnescape(uri, "", false) {
+            Some(found): found
+            None: text.Copy(uri)
+        }
+        const name = gio.PathBasename(plain)
+        if text.ByteLen(name) > 0 return name
+        uri
+    }
+
+    fn FrameDuration(self) i64 {
+        const frames = self.FpsNum()
+        const den = self.FpsDen()
+        if frames <= 0 || den <= 0 return SecondNs() / 30
+        whole64(sinty.FloatOf(SecondNs()) * f64.From(den) / f64.From(frames))
+    }
+
+    /// The start of the frame nearest to a time.
+    fn Snap(self, time i64) i64 {
+        const rate = f64.From(self.FpsNum())
+        const den = f64.From(self.FpsDen())
+        const duration = self.Duration()
+        if rate <= 0.0 || den <= 0.0 return within(time, 0, duration)
+        const second = sinty.FloatOf(SecondNs())
+        const frames = num.Round(sinty.FloatOf(time) * rate / (second * den))
+        within(whole64(num.Round(frames * second * den / rate)), 0, duration)
+    }
+
+    fn FrameAt(self, time i64) i64 {
+        const rate = f64.From(self.FpsNum())
+        const den = f64.From(self.FpsDen())
+        if rate <= 0.0 || den <= 0.0 return 0
+        whole64(num.Floor(sinty.FloatOf(time) * rate / (sinty.FloatOf(SecondNs()) * den) + 0.000001))
+    }
+
+    fn SetTrim(self, start i64, end i64) void {
+        self.record.Edit(fn(&clip clipRecord) void capture(start, end) {
+            const first = within(start, 0, clip.duration)
+            const last = within(end, 0, clip.duration)
+            clip.inPoint = smaller(first, last)
+            clip.outPoint = larger(first, last)
+        })
+    }
+
+    fn ResetTrim(self) void {
+        self.record.Edit(fn(&clip clipRecord) void {
+            clip.inPoint = 0
+            clip.outPoint = clip.duration
+        })
+    }
+
+    /// Removes a stretch; cuts that touch become one.
+    fn AddCut(self, start i64, end i64) void {
+        self.record.Edit(fn(&clip clipRecord) void capture(start, end) {
+            var range = NewTimeRange(within(start, 0, clip.duration), within(end, 0, clip.duration))
+            if range.Length() <= 0 return
+            var merged = col.NewVec<TimeRange>()
+            while clip.cuts.Len() > 0 {
+                const cut = clip.cuts.RemoveAt(0)
+                if cut.End < range.Start || cut.Start > range.End {
+                    merged.Push($cut)
+                    continue
+                }
+                range = NewTimeRange(smaller(cut.Start, range.Start), larger(cut.End, range.End))
+            }
+            var at = 0
+            while at < merged.Len() {
+                const other = col.At<TimeRange>(merged, at)
+                if other.Start > range.Start { break }
+                at += 1
+            }
+            merged.Insert(at, $range)
+            clip.cuts = $merged
+        })
+    }
+
+    fn RemoveCutAt(self, time i64) bool {
+        cells.Change<clipRecord, bool>(self.record, fn(&clip clipRecord) bool capture(time) {
+            var at = 0
+            while at < clip.cuts.Len() {
+                const cut = col.At<TimeRange>(clip.cuts, at)
+                if cut.Contains(time) {
+                    discard clip.cuts.RemoveAt(at)
+                    return true
+                }
+                at += 1
+            }
+            false
+        })
+    }
+
+    fn ClearCuts(self) void {
+        self.record.Edit(fn(&clip clipRecord) void { clip.cuts = col.NewVec<TimeRange>() })
+    }
+
+    fn Cuts(self) col.Vec<TimeRange> {
+        cells.Read<clipRecord, col.Vec<TimeRange>>(self.record, fn(clip clipRecord) col.Vec<TimeRange> {
+            col.CloneVec<TimeRange>(clip.cuts)
+        })
+    }
+
+    fn CutAt(self, time i64) Option<TimeRange> {
+        const cuts = self.Cuts()
+        var at = 0
+        while at < cuts.Len() {
+            const cut = col.At<TimeRange>(cuts, at)
+            if cut.Contains(time) return .Some(cut)
+            at += 1
+        }
+        .None
+    }
+
+    /// What is left between the trim points without the cuts.
+    fn KeptRanges(self) col.Vec<TimeRange> {
+        const start = self.InPoint()
+        const end = self.OutPoint()
+        const cuts = self.Cuts()
+        var kept = col.NewVec<TimeRange>()
+        var cursor = start
+        var at = 0
+        while at < cuts.Len() {
+            const cut = col.At<TimeRange>(cuts, at)
+            at += 1
+            const first = within(cut.Start, start, end)
+            const last = within(cut.End, start, end)
+            if last <= first { continue }
+            if first > cursor { kept.Push(NewTimeRange(cursor, first)) }
+            cursor = larger(cursor, last)
+        }
+        if end > cursor { kept.Push(NewTimeRange(cursor, end)) }
+        kept
+    }
+
+    fn KeptDuration(self) i64 {
+        var total i64 = 0
+        self.KeptRanges().Each(fn(index i32, range TimeRange) void capture(&total) {
+            discard index
+            total += range.Length()
+        })
+        total
+    }
+
+    fn IsKept(self, time i64) bool {
+        var found = false
+        self.KeptRanges().Each(fn(index i32, range TimeRange) void capture(time, &found) {
+            discard index
+            if range.Contains(time) { found = true }
+        })
+        found
+    }
+
+    /// The first kept time from time on, or -1 at the end.
+    fn NextKept(self, time i64) i64 {
+        const ranges = self.KeptRanges()
+        var at = 0
+        while at < ranges.Len() {
+            const range = col.At<TimeRange>(ranges, at)
+            if time < range.Start return range.Start
+            if range.Contains(time) return time
+            at += 1
+        }
+        -1
+    }
+}
+
+fn NewEditClip(uri String, duration i64) EditClip {
+    const length = larger(0, duration)
+    EditClip {
+        record = cells.NewCell<clipRecord>(clipRecord {
+            uri = text.Copy(uri)
+            duration = length
+            width = 0
+            height = 0
+            storageWidth = 0
+            fpsNum = 30
+            fpsDen = 1
+            hasVideo = true
+            hasAudio = true
+            inPoint = 0
+            outPoint = length
+            cuts = col.NewVec<TimeRange>()
+        })
+    }
+}
+
+/// A width and a height in pixels.
+struct PixelSize {
+    Width i32
+    Height i32
+}
+
+/// Frames per second as a fraction.
+struct FrameRate {
+    Num i32
+    Den i32
+}
+
+/// Where a time falls: the clip and the time inside it. Index is -1 when there is no clip.
+struct ClipPosition {
+    Index i32
+    Local i64
+}
+
+struct editRecord {
+    rotation i32
+    crop CropBox
+    clips col.Vec<EditClip>
+}
+
+/// The clips of an edit in order, with the turn and crop that apply to all. Clones are the same edit.
+struct EditList {
+    record cells.Cell<editRecord>
+    changed cells.Signal0
+
+    fn Clone(self) EditList {
+        EditList { record = self.record.Clone() changed = self.changed.Clone() }
+    }
+
+    /// Runs a handler after every change.
+    fn OnChanged(self, $handler fn() void) u64 {
+        self.changed.Connect($handler)
+    }
+
+    fn DisconnectChanged(self, id u64) void {
+        self.changed.Disconnect(id)
+    }
+
+    fn Rotation(self) i32 {
+        cells.Read<editRecord, i32>(self.record, fn(edits editRecord) i32 { edits.rotation })
+    }
+
+    fn Crop(self) CropBox {
+        cells.Read<editRecord, CropBox>(self.record, fn(edits editRecord) CropBox { edits.crop })
+    }
+
+    fn Size(self) i32 {
+        cells.Read<editRecord, i32>(self.record, fn(edits editRecord) i32 { edits.clips.Len() })
+    }
+
+    fn Clip(self, index i32) Option<EditClip> {
+        cells.Read<editRecord, Option<EditClip>>(self.record, fn(edits editRecord) Option<EditClip> capture(index) {
+            if index < 0 || index >= edits.clips.Len() return .None
+            .Some(col.At<EditClip>(edits.clips, index))
+        })
+    }
+
+    fn Clips(self) col.Vec<EditClip> {
+        cells.Read<editRecord, col.Vec<EditClip>>(self.record, fn(edits editRecord) col.Vec<EditClip> {
+            col.CloneVec<EditClip>(edits.clips)
+        })
+    }
+
+    fn Add(self, clip EditClip) void {
+        self.record.Edit(fn(&edits editRecord) void capture(clip) { edits.clips.Push(clip.Clone()) })
+        self.changed.Emit()
+    }
+
+    fn Reset(self) void {
+        self.record.Edit(fn(&edits editRecord) void {
+            edits.clips = col.NewVec<EditClip>()
+            edits.rotation = 0
+            edits.crop = NewCropBox(0.0, 0.0, 0.0, 0.0)
+        })
+        self.changed.Emit()
+    }
+
+    fn RemoveAt(self, index i32) void {
+        if index < 0 || index >= self.Size() return
+        self.record.Edit(fn(&edits editRecord) void capture(index) { discard edits.clips.RemoveAt(index) })
+        self.changed.Emit()
+    }
+
+    fn Move(self, from i32, to i32) bool {
+        const size = self.Size()
+        if from < 0 || from >= size || to < 0 || to >= size || from == to return false
+        self.record.Edit(fn(&edits editRecord) void capture(from, to) {
+            const clip = edits.clips.RemoveAt(from)
+            edits.clips.Insert(to, $clip)
+        })
+        self.changed.Emit()
+        true
+    }
+
+    /// Turns the picture; the crop turns with it.
+    fn SetRotation(self, quarterTurns i32) void {
+        const turns = quarter(quarterTurns)
+        const turned = cells.Change<editRecord, bool>(self.record, fn(&edits editRecord) bool capture(turns) {
+            if turns == edits.rotation return false
+            edits.crop = edits.crop.Rotated(quarter(turns - edits.rotation))
+            edits.rotation = turns
+            true
+        })
+        if turned { self.changed.Emit() }
+    }
+
+    fn RotateBy(self, quarterTurns i32) void {
+        self.SetRotation(self.Rotation() + quarterTurns)
+    }
+
+    fn SetCrop(self, box CropBox) void {
+        const normal = box.Normalized()
+        self.record.Edit(fn(&edits editRecord) void capture(normal) { edits.crop = normal })
+        self.changed.Emit()
+    }
+
+    /// Tells the listeners that a clip changed.
+    fn NotifyChanged(self) void {
+        self.changed.Emit()
+    }
+
+    fn Segments(self) col.Vec<Segment> {
+        const clips = self.Clips()
+        var segments = col.NewVec<Segment>()
+        var offset i64 = 0
+        clips.Each(fn(index i32, clip EditClip) void capture(&segments, &offset) {
+            const uri = clip.Uri()
+            clip.KeptRanges().Each(fn(part i32, range TimeRange) void capture(index, uri, &segments, &offset) {
+                discard part
+                if range.Length() <= 0 return
+                segments.Push(Segment { ClipIndex = index Uri = text.Copy(uri) Start = range.Start End = range.End OutputOffset = offset })
+                offset += range.Length()
+            })
+        })
+        segments
+    }
+
+    fn OutputDuration(self) i64 {
+        var total i64 = 0
+        self.Clips().Each(fn(index i32, clip EditClip) void capture(&total) {
+            discard index
+            total += clip.KeptDuration()
+        })
+        total
+    }
+
+    fn SourceDuration(self) i64 {
+        self.ClipOffset(self.Size())
+    }
+
+    fn ClipOffset(self, index i32) i64 {
+        var total i64 = 0
+        self.Clips().Each(fn(at i32, clip EditClip) void capture(index, &total) {
+            if at < index { total += clip.Duration() }
+        })
+        total
+    }
+
+    fn ClipAt(self, time i64) ClipPosition {
+        const clips = self.Clips()
+        const count = clips.Len()
+        var cursor i64 = 0
+        var at = 0
+        while at < count {
+            const clip = col.At<EditClip>(clips, at)
+            const duration = clip.Duration()
+            if time < cursor + duration || at == count - 1 {
+                return ClipPosition { Index = at Local = within(time - cursor, 0, duration) }
+            }
+            cursor += duration
+            at += 1
+        }
+        ClipPosition { Index = -1 Local = 0 }
+    }
+
+    /// Where a time of a clip lands in the output.
+    fn OutputPosition(self, index i32, local i64) i64 {
+        const clips = self.Clips()
+        var total i64 = 0
+        clips.Each(fn(at i32, clip EditClip) void capture(index, local, &total) {
+            if at < index { total += clip.KeptDuration() }
+            if at != index return
+            clip.KeptRanges().Each(fn(part i32, range TimeRange) void capture(local, &total) {
+                discard part
+                if local >= range.End {
+                    total += range.Length()
+                    return
+                }
+                if local > range.Start { total += local - range.Start }
+            })
+        })
+        total
+    }
+
+    /// The size of the first clip with a picture, or zero.
+    fn SourceSize(self) PixelSize {
+        const clips = self.Clips()
+        var at = 0
+        while at < clips.Len() {
+            const clip = col.At<EditClip>(clips, at)
+            at += 1
+            if clip.HasVideo() && clip.Width() > 0 && clip.Height() > 0 {
+                return PixelSize { Width = clip.Width() Height = clip.Height() }
+            }
+        }
+        PixelSize { Width = 0 Height = 0 }
+    }
+
+    /// The rate of the first clip with a picture, at most 60 frames per second.
+    fn OutputFramerate(self) FrameRate {
+        const clips = self.Clips()
+        var at = 0
+        while at < clips.Len() {
+            const clip = col.At<EditClip>(clips, at)
+            at += 1
+            const rate = clip.FpsNum()
+            const den = clip.FpsDen()
+            if !clip.HasVideo() || rate <= 0 || den <= 0 { continue }
+            if f64.From(rate) / f64.From(den) > 60.5 return FrameRate { Num = 60 Den = 1 }
+            return FrameRate { Num = rate Den = den }
+        }
+        FrameRate { Num = 30 Den = 1 }
+    }
+
+    fn OutputSize(self, preset ExportPreset) PixelSize {
+        const source = self.SourceSize()
+        const known = source.Width > 0 && source.Height > 0
+        const width = if known { source.Width } else { 1280 }
+        const height = if known { source.Height } else { 720 }
+        OutputSize(width, height, self.Rotation(), self.Crop(), preset.MaxLongSide(), preset.MaxShortSide())
+    }
+}
+
+fn NewEditList() EditList {
+    EditList {
+        record = cells.NewCell<editRecord>(editRecord { rotation = 0 crop = NewCropBox(0.0, 0.0, 0.0, 0.0) clips = col.NewVec<EditClip>() })
+        changed = cells.NewSignal0()
+    }
+}
+
+fn quarter(turns i32) i32 {
+    ((turns % 4) + 4) % 4
+}
+
+/// The smallest share of the picture a crop leaves.
+fn CropMinSize() f64 { 0.05 }
+
+/// The shares of the picture cut from each side.
+struct CropBox {
+    Left f64
+    Top f64
+    Right f64
+    Bottom f64
+
+    fn IsIdentity(self) bool {
+        self.Left <= 0.0005 && self.Top <= 0.0005 && self.Right <= 0.0005 && self.Bottom <= 0.0005
+    }
+
+    fn WidthFraction(self) f64 {
+        1.0 - self.Left - self.Right
+    }
+
+    fn HeightFraction(self) f64 {
+        1.0 - self.Top - self.Bottom
+    }
+
+    fn Normalized(self) CropBox {
+        const most = 1.0 - CropMinSize()
+        const left = num.Clamp(self.Left, 0.0, most)
+        const top = num.Clamp(self.Top, 0.0, most)
+        NewCropBox(left, top, num.Clamp(self.Right, 0.0, most - left), num.Clamp(self.Bottom, 0.0, most - top))
+    }
+
+    fn Rotated(self, quarterTurns i32) CropBox {
+        const turns = quarter(quarterTurns)
+        if turns == 1 return NewCropBox(self.Bottom, self.Left, self.Top, self.Right)
+        if turns == 2 return NewCropBox(self.Right, self.Bottom, self.Left, self.Top)
+        if turns == 3 return NewCropBox(self.Top, self.Right, self.Bottom, self.Left)
+        NewCropBox(self.Left, self.Top, self.Right, self.Bottom)
+    }
+
+    /// The even number of pixels to cut from each side of a frame.
+    fn Pixels(self, width i32, height i32) CropPixels {
+        const left = even(num.RoundInt(self.Left * f64.From(width)))
+        const top = even(num.RoundInt(self.Top * f64.From(height)))
+        var right = even(num.RoundInt(self.Right * f64.From(width)))
+        var bottom = even(num.RoundInt(self.Bottom * f64.From(height)))
+        if width - left - right < 2 { right = num.MaxInt(0, width - left - 2) }
+        if height - top - bottom < 2 { bottom = num.MaxInt(0, height - top - 2) }
+        CropPixels { Left = left Top = top Right = right Bottom = bottom }
+    }
+}
+
+struct CropPixels {
+    Left i32
+    Top i32
+    Right i32
+    Bottom i32
+}
+
+fn NewCropBox(left f64, top f64, right f64, bottom f64) CropBox {
+    CropBox { Left = left Top = top Right = right Bottom = bottom }
+}
+
+/// The largest centred crop of a frame with an aspect ratio.
+fn CropWithAspect(aspect f64, frameWidth i32, frameHeight i32) CropBox {
+    if aspect <= 0.0 || frameWidth <= 0 || frameHeight <= 0 return NewCropBox(0.0, 0.0, 0.0, 0.0)
+    const across = f64.From(frameWidth)
+    const down = f64.From(frameHeight)
+    var width = across
+    var height = across / aspect
+    if height > down {
+        height = down
+        width = down * aspect
+    }
+    const side = (across - width) / 2.0 / across
+    const edge = (down - height) / 2.0 / down
+    NewCropBox(side, edge, side, edge)
+}
+
+fn even(value i32) i32 {
+    value - value % 2
+}
+
+fn RotatedSize(width i32, height i32, rotation i32) PixelSize {
+    if quarter(rotation) % 2 == 1 return PixelSize { Width = height Height = width }
+    PixelSize { Width = width Height = height }
+}
+
+fn CroppedSize(width i32, height i32, rotation i32, crop CropBox) PixelSize {
+    const turned = RotatedSize(width, height, rotation)
+    const cut = crop.Pixels(turned.Width, turned.Height)
+    PixelSize { Width = turned.Width - cut.Left - cut.Right Height = turned.Height - cut.Top - cut.Bottom }
+}
+
+fn OutputSize(width i32, height i32, rotation i32, crop CropBox, maxLong i32, maxShort i32) PixelSize {
+    const cropped = CroppedSize(width, height, rotation, crop)
+    const across = f64.From(cropped.Width)
+    const down = f64.From(cropped.Height)
+    var scale = 1.0
+    if maxLong > 0 && maxShort > 0 {
+        const wide = cropped.Width >= cropped.Height
+        const most = f64.From(if wide { maxLong } else { maxShort })
+        const tall = f64.From(if wide { maxShort } else { maxLong })
+        scale = num.Min(1.0, num.Min(most / across, tall / down))
+    }
+    PixelSize { Width = num.MaxInt(2, evenRound(across * scale)) Height = num.MaxInt(2, evenRound(down * scale)) }
+}
+
+fn evenRound(value f64) i32 {
+    num.RoundInt(value / 2.0) * 2
+}
+
+/// The videoflip method for a number of quarter turns.
+fn FlipMethod(rotation i32) String {
+    const turns = quarter(rotation)
+    if turns == 1 return "clockwise"
+    if turns == 2 return "rotate-180"
+    if turns == 3 return "counterclockwise"
+    "none"
+}
+
+fn padded(value i64, width u64) String {
+    var digits = format.I64(value)
+    while text.ByteLen(digits) < width { digits = "0" + digits }
+    digits
+}
+
+/// Hours, minutes, seconds and milliseconds, such as 01:02:03.045.
+fn FormatTimecode(time i64) String {
+    const total = (larger(0, time) + 500000) / 1000000
+    const seconds = total / 1000
+    padded(seconds / 3600, 2) + ":" + padded(seconds / 60 % 60, 2) + ":" + padded(seconds % 60, 2) + "." + padded(total % 1000, 3)
+}

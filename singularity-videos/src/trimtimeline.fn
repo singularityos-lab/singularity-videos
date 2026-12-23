@@ -1,0 +1,486 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.collections as collections
+import sinty.i18n as i18n
+import sinty.numeric as num
+import sit
+import trim
+
+fn timelinePad() f64 { 12.0 }
+
+fn clipGap() f64 { 8.0 }
+
+fn stripTop() f64 { 12.0 }
+
+fn stripHeight() f64 { 72.0 }
+
+fn waveHeight() f64 { 34.0 }
+
+fn waveTop() f64 { stripTop() + stripHeight() + 6.0 }
+
+fn trimHandleWidth() f64 { 10.0 }
+
+/// What a drag on the timeline moves.
+enum timelineDrag {
+    Idle
+    Scrub
+    Start
+    End
+}
+
+/// A place the pointer went to on the timeline.
+struct TimelineScrub {
+    Clip i32
+    Local i64
+    Final bool
+}
+
+struct stripEntry implements collections.Cloner<stripEntry> {
+    clip trim.EditClip
+    strip MediaStrip
+
+    fn Clone(self) stripEntry { stripEntry { clip = self.clip.Clone() strip = self.strip.Clone() } }
+}
+
+struct timelineState {
+    strips collections.Vec<stripEntry>
+    selected i32
+    markIn i64
+    markOut i64
+    playClip i32
+    playLocal i64
+    drag timelineDrag
+    dragClip i32
+    accent sit.Rgba
+}
+
+struct timelineHandle {
+    drag timelineDrag
+    clip i32
+}
+
+/// The clips in a row with thumbnails, loudness, trim handles, cuts and the playhead.
+struct TrimTimeline {
+    Widget sit.CustomWidget
+    Scrub cells.Signal<TimelineScrub>
+    TrimChanged cells.Signal<i32>
+    ClipSelected cells.Signal<i32>
+    edits trim.EditList
+    state cells.Cell<timelineState>
+
+    fn Clone(self) TrimTimeline {
+        TrimTimeline {
+            Widget = self.Widget Scrub = self.Scrub.Clone() TrimChanged = self.TrimChanged.Clone()
+            ClipSelected = self.ClipSelected.Clone() edits = self.edits.Clone() state = self.state.Clone()
+        }
+    }
+
+    fn Selected(self) i32 {
+        cells.Read<timelineState, i32>(self.state, fn(state timelineState) i32 { state.selected })
+    }
+
+    fn SetSelected(self, index i32) void {
+        self.state.Edit(fn(&state timelineState) void capture(index) { state.selected = index })
+        self.Widget.QueueDraw()
+    }
+
+    /// Start of the marked range, or -1 when it is not set.
+    fn MarkIn(self) i64 {
+        cells.Read<timelineState, i64>(self.state, fn(state timelineState) i64 { state.markIn })
+    }
+
+    /// End of the marked range, or -1 when it is not set.
+    fn MarkOut(self) i64 {
+        cells.Read<timelineState, i64>(self.state, fn(state timelineState) i64 { state.markOut })
+    }
+
+    fn SetMarks(self, start i64, end i64) void {
+        self.state.Edit(fn(&state timelineState) void capture(start, end) {
+            state.markIn = start
+            state.markOut = end
+        })
+        self.Widget.QueueDraw()
+    }
+
+    fn AttachStrip(self, clip trim.EditClip, strip MediaStrip) void {
+        self.state.Edit(fn(&state timelineState) void capture(clip, strip) {
+            state.strips.Push(stripEntry { clip = clip.Clone() strip = strip.Clone() })
+        })
+        const widget = self.Widget
+        discard strip.Changed.Connect(fn() void capture(widget) { widget.QueueDraw() })
+    }
+
+    fn DetachStrip(self, clip trim.EditClip) void {
+        const removed = cells.Change<timelineState, Option<stripEntry>>(self.state, fn(&state timelineState) Option<stripEntry> capture(clip) {
+            var index = 0
+            while index < state.strips.Len() {
+                if collections.At<stripEntry>(state.strips, index).clip.Same(clip) return .Some(state.strips.RemoveAt(index))
+                index += 1
+            }
+            .None
+        })
+        const entry = removed else { return }
+        entry.strip.Release()
+    }
+
+    fn stripOf(self, clip trim.EditClip) Option<MediaStrip> {
+        cells.Read<timelineState, Option<MediaStrip>>(self.state, fn(state timelineState) Option<MediaStrip> capture(clip) {
+            var index = 0
+            while index < state.strips.Len() {
+                const entry = collections.At<stripEntry>(state.strips, index)
+                if entry.clip.Same(clip) return .Some(entry.strip.Clone())
+                index += 1
+            }
+            .None
+        })
+    }
+
+    fn SetPlayhead(self, clip i32, local i64) void {
+        self.state.Edit(fn(&state timelineState) void capture(clip, local) {
+            state.playClip = clip
+            state.playLocal = local
+        })
+        self.Widget.QueueDraw()
+    }
+
+    fn usableWidth(self) f64 {
+        const gaps = num.MaxInt(0, self.edits.Size() - 1)
+        num.Max(1.0, f64.From(self.Widget.GetWidth()) - 2.0 * timelinePad() - clipGap() * f64.From(gaps))
+    }
+
+    fn clipWidth(self, index i32) f64 {
+        const total = self.edits.SourceDuration()
+        const clip = self.edits.Clip(index) else { return 0.0 }
+        if total <= 0 return 0.0
+        sinty.FloatOf(clip.Duration()) / sinty.FloatOf(total) * self.usableWidth()
+    }
+
+    fn clipX(self, index i32) f64 {
+        var x = timelinePad()
+        var before = 0
+        while before < index {
+            x += self.clipWidth(before) + clipGap()
+            before += 1
+        }
+        x
+    }
+
+    fn xOf(self, index i32, local i64) f64 {
+        const clip = self.edits.Clip(index) else { return self.clipX(index) }
+        if clip.Duration() <= 0 return self.clipX(index)
+        self.clipX(index) + sinty.FloatOf(local) / sinty.FloatOf(clip.Duration()) * self.clipWidth(index)
+    }
+
+    fn clipAt(self, x f64) i32 {
+        const count = self.edits.Size()
+        var index = 0
+        while index < count {
+            if x < self.clipX(index) + self.clipWidth(index) + clipGap() / 2.0 return index
+            index += 1
+        }
+        count - 1
+    }
+
+    fn localAt(self, index i32, x f64) i64 {
+        const clip = self.edits.Clip(index) else { return 0 }
+        const width = self.clipWidth(index)
+        if width <= 0.0 return 0
+        const share = num.Clamp((x - self.clipX(index)) / width, 0.0, 1.0)
+        clip.Snap(num.LongOfReal(share * sinty.FloatOf(clip.Duration())))
+    }
+
+    fn handleAt(self, x f64) timelineHandle {
+        const reach = 12.0
+        var index = 0
+        while index < self.edits.Size() {
+            const clip = self.edits.Clip(index) else { break }
+            if num.Abs(x - self.xOf(index, clip.InPoint())) <= reach return timelineHandle { drag = .Start clip = index }
+            if num.Abs(x - self.xOf(index, clip.OutPoint())) <= reach return timelineHandle { drag = .End clip = index }
+            index += 1
+        }
+        timelineHandle { drag = .Idle clip = -1 }
+    }
+
+    fn begin(self, x f64) void {
+        if self.edits.Size() == 0 return
+        discard self.Widget.GrabFocus()
+        const handle = self.handleAt(x)
+        const clip = if handle.clip >= 0 { handle.clip } else { self.clipAt(x) }
+        const drag = if handle.clip >= 0 { handle.drag } else { .Scrub }
+        const changed = cells.Change<timelineState, bool>(self.state, fn(&state timelineState) bool capture(clip, drag) {
+            state.drag = drag
+            state.dragClip = clip
+            const other = state.selected != clip
+            state.selected = clip
+            other
+        })
+        if changed {
+            self.Widget.QueueDraw()
+            self.ClipSelected.Emit(clip)
+        }
+        self.dragTo(x, false)
+    }
+
+    fn dragTo(self, x f64, final bool) void {
+        const drag = cells.Read<timelineState, timelineDrag>(self.state, fn(state timelineState) timelineDrag { state.drag })
+        const index = cells.Read<timelineState, i32>(self.state, fn(state timelineState) i32 { state.dragClip })
+        const clip = self.edits.Clip(index) else { return }
+        var local = self.localAt(index, x)
+        const least = clip.FrameDuration()
+        var trimmed = false
+        match drag {
+            Idle: { return }
+            Scrub: {}
+            Start: {
+                if local > clip.OutPoint() - least { local = clip.OutPoint() - least }
+                clip.SetTrim(local, clip.OutPoint())
+                trimmed = true
+            }
+            End: {
+                if local < clip.InPoint() + least { local = clip.InPoint() + least }
+                clip.SetTrim(clip.InPoint(), local)
+                trimmed = true
+            }
+        }
+        if trimmed { self.TrimChanged.Emit(index) }
+        self.SetPlayhead(index, local)
+        self.Scrub.Emit(TimelineScrub { Clip = index Local = local Final = final })
+        if final && trimmed { self.edits.NotifyChanged() }
+    }
+
+    fn updateCursor(self, x f64) void {
+        self.Widget.SetCursorFromName(if self.handleAt(x).clip >= 0 { "ew-resize" } else { "pointer" })
+    }
+
+    fn followAccent(self) void {
+        const accent = accentColor()
+        self.state.Edit(fn(&state timelineState) void capture(accent) { state.accent = accent })
+        self.Widget.QueueDraw()
+    }
+
+    fn draw(self, snapshot sit.Snapshot) void {
+        const count = self.edits.Size()
+        var index = 0
+        while index < count {
+            self.drawClip(snapshot, index)
+            index += 1
+        }
+        const clip = cells.Read<timelineState, i32>(self.state, fn(state timelineState) i32 { state.playClip })
+        const local = cells.Read<timelineState, i64>(self.state, fn(state timelineState) i64 { state.playLocal })
+        if clip < 0 || clip >= count return
+        const x = self.xOf(clip, local)
+        const height = f64.From(self.Widget.GetHeight()) - 4.0
+        fillArea(snapshot, NewArea(x - 2.0, 2.0, 4.0, height), shade(0.5))
+        fillArea(snapshot, NewArea(x - 1.0, 2.0, 2.0, height), white(1.0))
+        fillRounded(snapshot, NewArea(x - 6.0, 0.0, 12.0, 10.0), 3.0, white(1.0))
+    }
+
+    fn drawClip(self, snapshot sit.Snapshot, index i32) void {
+        const clip = self.edits.Clip(index) else { return }
+        const x = self.clipX(index)
+        const width = self.clipWidth(index)
+        if width <= 1.0 return
+        const film = NewArea(x, stripTop(), width, stripHeight())
+        const wave = NewArea(x, waveTop(), width, waveHeight())
+        const tall = wave.Bottom() - film.Y
+        fillRounded(snapshot, film, 6.0, parsedColor("#1d1f24"))
+        fillRounded(snapshot, wave, 6.0, parsedColor("#1d1f24"))
+        const strip = self.stripOf(clip)
+        drawFilm(snapshot, film, strip, clip)
+        drawWave(snapshot, wave, strip, clip)
+        const start = self.xOf(index, clip.InPoint())
+        const end = self.xOf(index, clip.OutPoint())
+        const rows = [film, wave]
+        for row in rows {
+            drawBand(snapshot, x, start, row, shade(0.68))
+            drawBand(snapshot, end, x + width, row, shade(0.68))
+        }
+        const cuts = clip.Cuts()
+        const edge = parsedColor("#ff5a67")
+        var at = 0
+        while at < cuts.Len() {
+            const cut = collections.At<trim.TimeRange>(cuts, at)
+            const from = self.xOf(index, cut.Start)
+            const to = self.xOf(index, cut.End)
+            for row in rows {
+                drawBand(snapshot, from, to, row, parsedColor("rgba(20,4,6,0.72)"))
+                drawHatch(snapshot, from, to, row, withAlpha(edge, 0.35))
+            }
+            fillArea(snapshot, NewArea(from, film.Y, 2.0, tall), edge)
+            fillArea(snapshot, NewArea(to - 2.0, film.Y, 2.0, tall), edge)
+            at += 1
+        }
+        const accent = cells.Read<timelineState, sit.Rgba>(self.state, fn(state timelineState) sit.Rgba { state.accent })
+        const selected = self.Selected() == index
+        const markIn = self.MarkIn()
+        const markOut = self.MarkOut()
+        if selected && markIn >= 0 && markOut > markIn {
+            const from = self.xOf(index, markIn)
+            const to = self.xOf(index, markOut)
+            for row in rows { drawBand(snapshot, from, to, row, withAlpha(accent, 0.28)) }
+            fillArea(snapshot, NewArea(from - 1.0, film.Y - 4.0, 2.0, tall + 8.0), accent)
+            fillArea(snapshot, NewArea(to - 1.0, film.Y - 4.0, 2.0, tall + 8.0), accent)
+        }
+        const color = if selected { accent } else { white(0.55) }
+        const line = if selected { 3.0 } else { 1.5 }
+        snapshot.AppendBorder(start, film.Y, num.Max(2.0, end - start), tall, 6.0, [line, line, line, line], [color, color, color, color])
+        if !selected return
+        drawTrimHandle(snapshot, start - trimHandleWidth() / 2.0, film.Y, tall, color)
+        drawTrimHandle(snapshot, end - trimHandleWidth() / 2.0, film.Y, tall, color)
+    }
+}
+
+fn drawFilm(snapshot sit.Snapshot, film Area, found Option<MediaStrip>, clip trim.EditClip) void {
+    snapshot.PushRoundedClip(film.X, film.Y, film.Width, film.Height, 6.0)
+    const count = match found {
+        Some(strip): strip.ThumbnailCount()
+        None: 0
+    }
+    if count == 0 && !clip.HasVideo() { fillArea(snapshot, film, parsedColor("#2a2f3a")) }
+    match found {
+        Some(strip): drawThumbnails(snapshot, film, strip, count)
+        None: {}
+    }
+    snapshot.Pop()
+}
+
+fn drawThumbnails(snapshot sit.Snapshot, film Area, strip MediaStrip, count i32) void {
+    if count == 0 return
+    const cell = film.Width / f64.From(count)
+    var index = 0
+    while index < count {
+        const x = film.X + cell * f64.From(index)
+        match strip.Thumbnail(index) {
+            Some(texture): {
+                const wide = film.Height * f64.From(texture.GetWidth()) / f64.From(num.MaxInt(1, texture.GetHeight()))
+                snapshot.PushClip(x, film.Y, cell + 0.5, film.Height)
+                snapshot.Save()
+                snapshot.Translate(x + (cell - wide) / 2.0, film.Y)
+                snapshot.AppendPaintable(texture, wide, film.Height)
+                snapshot.Restore()
+                snapshot.Pop()
+            }
+            None: {}
+        }
+        index += 1
+    }
+}
+
+fn drawWave(snapshot sit.Snapshot, wave Area, found Option<MediaStrip>, clip trim.EditClip) void {
+    snapshot.PushRoundedClip(wave.X, wave.Y, wave.Width, wave.Height, 6.0)
+    const count = match found {
+        Some(strip): strip.PeakCount()
+        None: 0
+    }
+    if count == 0 && clip.HasAudio() { fillArea(snapshot, NewArea(wave.X + 6.0, wave.Y + wave.Height / 2.0, wave.Width - 12.0, 1.0), white(0.18)) }
+    match found {
+        Some(strip): drawPeaks(snapshot, wave, strip, count)
+        None: {}
+    }
+    snapshot.Pop()
+}
+
+fn drawPeaks(snapshot sit.Snapshot, wave Area, strip MediaStrip, count i64) void {
+    if count == 0 return
+    const color = withAlpha(parsedColor("#8fd3ff"), 0.85)
+    const middle = wave.Y + wave.Height / 2.0
+    const scale = sinty.FloatOf(count) / wave.Width
+    const end = num.Int(wave.Width)
+    var x = 0
+    while x < end {
+        const from = num.LongOfReal(f64.From(x) * scale)
+        const to = num.LongOfReal(f64.From(x + 2) * scale) + 1
+        const height = num.Max(1.0, num.Sqrt(num.Clamp(strip.Peak(from, to), 0.0, 1.0)) * (wave.Height - 6.0))
+        fillArea(snapshot, NewArea(wave.X + f64.From(x), middle - height / 2.0, 1.5, height), color)
+        x += 2
+    }
+}
+
+/// Fills the part of a row between two places.
+fn drawBand(snapshot sit.Snapshot, from f64, to f64, row Area, color sit.Rgba) void {
+    const start = num.Max(from, row.X)
+    fillArea(snapshot, NewArea(start, row.Y, num.Min(to, row.Right()) - start, row.Height), color)
+}
+
+fn drawHatch(snapshot sit.Snapshot, from f64, to f64, row Area, color sit.Rgba) void {
+    const start = num.Max(from, row.X)
+    const end = num.Min(to, row.Right())
+    if end <= start return
+    snapshot.PushClip(start, row.Y, end - start, row.Height)
+    var x = start - row.Height
+    while x < end {
+        var step = 0.0
+        while step < row.Height {
+            fillArea(snapshot, NewArea(x + step, row.Y + step, 2.0, 3.0), color)
+            step += 3.0
+        }
+        x += 9.0
+    }
+    snapshot.Pop()
+}
+
+fn drawTrimHandle(snapshot sit.Snapshot, x f64, y f64, height f64, color sit.Rgba) void {
+    const width = trimHandleWidth()
+    snapshot.AppendOutsetShadow(x, y, width, height, 4.0, shade(0.45), 0.0, 1.0, 0.0, 3.0)
+    fillRounded(snapshot, NewArea(x, y, width, height), 4.0, color)
+    fillArea(snapshot, NewArea(x + width / 2.0 - 1.0, y + height / 2.0 - 8.0, 2.0, 16.0), shade(0.55))
+}
+
+fn NewTrimTimeline(edits trim.EditList) TrimTimeline {
+    const widget = sit.NewCustomWidget("videos-trim-timeline")
+    widget.SetAccessibleRole(.Slider)
+    widget.SetHexpand(true)
+    widget.SetSizeRequest(-1, num.Int(waveTop() + waveHeight() + 8.0))
+    widget.SetFocusable(true)
+    widget.UpdateProperty(.Label, sit.AccessibleString(i18n.Tr("Timeline")))
+    const timeline = TrimTimeline {
+        Widget = widget
+        Scrub = cells.NewSignal<TimelineScrub>()
+        TrimChanged = cells.NewSignal<i32>()
+        ClipSelected = cells.NewSignal<i32>()
+        edits = edits.Clone()
+        state = cells.NewCell<timelineState>(timelineState {
+            strips = collections.NewVec<stripEntry>() selected = 0 markIn = -1 markOut = -1 playClip = 0 playLocal = 0
+            drag = .Idle dragClip = -1 accent = accentColor()
+        })
+    }
+    discard edits.OnChanged(fn() void capture(widget) { widget.QueueDraw() })
+    const drawn = timeline.Clone()
+    widget.OnDraw(fn(snapshot sit.Snapshot, width i32, height i32) void capture($drawn) {
+        discard width
+        discard height
+        drawn.draw(snapshot)
+    })
+    const themed = timeline.Clone()
+    sinty.OnAccentChanged(widget, fn() void capture($themed) { themed.followAccent() })
+    const drag = sit.NewGestureDrag()
+    const begun = timeline.Clone()
+    discard drag.OnDragBegin(fn(x f64, y f64) void capture($begun) {
+        discard y
+        begun.begin(x)
+    })
+    const updated = timeline.Clone()
+    discard drag.OnDragUpdate(fn(x f64, y f64) void capture($updated, drag) {
+        discard y
+        const start = drag.GetStartPoint() else { return }
+        updated.dragTo(start[0] + x, false)
+    })
+    const ended = timeline.Clone()
+    discard drag.OnDragEnd(fn(x f64, y f64) void capture($ended, drag) {
+        discard y
+        const start = drag.GetStartPoint() else { return }
+        ended.dragTo(start[0] + x, true)
+        ended.state.Edit(fn(&state timelineState) void { state.drag = .Idle })
+    })
+    widget.AddController(drag)
+    const motion = sit.NewEventControllerMotion()
+    const moved = timeline.Clone()
+    discard motion.OnMotion(fn(x f64, y f64) void capture($moved) {
+        discard y
+        moved.updateCursor(x)
+    })
+    widget.AddController(motion)
+    timeline
+}

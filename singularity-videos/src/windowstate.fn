@@ -1,0 +1,189 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.i18n as i18n
+import sinty.mediasources as sources
+import sit
+import sit.gio as gio
+import std.text
+import texts
+
+struct savedWindow {
+    data sinty.Variant
+    position i64
+}
+
+fn itemState(item sources.MediaItem) sinty.Variant {
+    var builder = sinty.NewVariantBuilder("(ssss)")
+    builder.Add(sinty.VariantText(item.SourceId))
+    builder.Add(sinty.VariantText(item.Id))
+    builder.Add(sinty.VariantText(item.Title))
+    builder.Add(sinty.VariantText(item.ImageUrl))
+    builder.End()
+}
+
+methods PlayerWindow {
+    /// What the window shows, to open it again elsewhere.
+    fn SaveMigration(self) sinty.Variant {
+        const page = self.page()
+        var saved = sinty.NewVariantBuilder("a{sv}")
+        saved.AddEntry("page", sinty.VariantText(page))
+        saved.AddEntry("sidebar", sinty.VariantBool(cells.Read<windowState, bool>(self.state, fn(state windowState) bool { state.sidebarWanted })))
+        saved.AddEntry("library", self.Library.SaveState())
+        saved.AddEntry("volume", sinty.VariantTuple2(sinty.VariantDouble(self.Player.Volume()), sinty.VariantBool(self.Player.Muted())))
+        if page == "embed" {
+            match self.Library.Embed.Item() {
+                Some(item): saved.AddEntry("item", itemState(item))
+                None: {}
+            }
+        }
+        const uri = self.uri()
+        if uri != "" && (page == "player" || page == "error" || page == "trim") {
+            match self.streamItem() {
+                Some(item): saved.AddEntry("item", itemState(item))
+                None: saved.AddEntry("uri", sinty.VariantText(portableUri(uri)))
+            }
+            const position = if self.Playing() { self.Player.Position() } else { self.Player.FrameTime() }
+            saved.AddEntry("position", sinty.VariantTuple2(sinty.VariantInt64(position), sinty.VariantInt64(self.Player.Duration())))
+            saved.AddEntry("playing", sinty.VariantBool(self.Playing()))
+            saved.AddEntry("rate", sinty.VariantDouble(self.Player.Rate()))
+            saved.AddEntry("tracks", sinty.VariantTuple2(sinty.VariantInt32(self.Player.CurrentAudio()), sinty.VariantInt32(self.Player.CurrentSubtitle())))
+        }
+        if page == "trim" {
+            match self.trimPage() {
+                Some(trimmed): saved.AddEntry("trim", trimmed.SaveState())
+                None: {}
+            }
+        }
+        saved.End()
+    }
+
+    /// The files the window has open, as portable paths.
+    fn MigrationFiles(self) texts.List {
+        var files = texts.NewList()
+        const uri = self.uri()
+        if text.StartsWith(uri, "file://") { files.Append(portableUri(uri)) }
+        if !self.onTrim() { return files }
+        const page = self.trimPage() else { return files }
+        const clips = page.Files()
+        var index = 0
+        while index < clips.Len() {
+            files.Append(clips.At(index))
+            index += 1
+        }
+        files
+    }
+
+    /// Shows again what SaveMigration described.
+    fn RestoreMigration(self, data sinty.Variant) void {
+        match data.Lookup("sidebar") {
+            Some(shown): {
+                const wanted = shown.Bool()
+                self.state.Edit(fn(&state windowState) void capture(wanted) { state.sidebarWanted = wanted })
+            }
+            None: {}
+        }
+        match data.Lookup("library") {
+            Some(library): self.Library.RestoreState(library)
+            None: {}
+        }
+        match data.Lookup("volume") {
+            Some(volume): {
+                self.Player.SetVolume(volume.At(0).Double())
+                self.Player.SetMuted(volume.At(1).Bool())
+                self.syncVolume()
+            }
+            None: {}
+        }
+        var position i64 = 0
+        var duration i64 = 0
+        match data.Lookup("position") {
+            Some(times): {
+                position = times.At(0).Int64()
+                duration = times.At(1).Int64()
+            }
+            None: {}
+        }
+        match data.Lookup("item") {
+            Some(item): {
+                self.restoreItem(item, position, duration)
+                self.restoreView(data)
+            }
+            None: self.restoreFile(data, position)
+        }
+    }
+
+    fn restoreItem(self, item sinty.Variant, position i64, duration i64) void {
+        const source = item.At(0).Text()
+        const id = item.At(1).Text()
+        const key = RemoteKey(source, id)
+        NewVideoHistory().RecordItem(HistoryEntry {
+            Uri = text.Copy(key) Position = position Duration = duration Played = 0 SourceId = source ItemId = id
+            StoredTitle = item.At(2).Text() ImageUrl = item.At(3).Text()
+        })
+        self.OpenUri(key)
+    }
+
+    fn restoreFile(self, data sinty.Variant, position i64) void {
+        const saved = data.LookupText("uri", "")
+        if saved == "" {
+            self.restoreView(data)
+            return
+        }
+        self.OpenUri(localUri(saved))
+        if !data.LookupBool("playing", true) && self.Playing() { self.togglePlay() }
+        self.resume(position)
+        self.waitResumed(savedWindow { data = data.Copy() position = position })
+    }
+
+    /// Goes on once the frame of the saved time is on screen, or after five seconds.
+    fn waitResumed(self, $saved savedWindow) void {
+        const deadline = gio.GetMonotonicTime() + 5000000
+        const window = self.Clone()
+        discard sit.AddTimeout(sit.PriorityDefault(), 50, fn() bool capture($window, $saved, deadline) {
+            if window.resuming(saved.position) && gio.GetMonotonicTime() < deadline { return true }
+            window.updatePosition()
+            window.syncLiveText()
+            window.restoreView(saved.data)
+            false
+        })
+    }
+
+    fn resuming(self, position i64) bool {
+        if cells.Read<windowState, u32>(self.state, fn(state windowState) u32 { state.resumeTimer }) != 0 return true
+        const duration = self.Player.Duration()
+        const target = if position < duration { position } else { duration }
+        !self.Playing() && self.Player.FrameTime() != target
+    }
+
+    fn restoreView(self, data sinty.Variant) void {
+        match data.Lookup("rate") {
+            Some(rate): { if rate.Double() != 1.0 { self.setRate(rate.Double()) } }
+            None: {}
+        }
+        match data.Lookup("tracks") {
+            Some(tracks): {
+                const choice = trackChoice { audio = tracks.At(0).Int32() subtitle = tracks.At(1).Int32() }
+                self.state.Edit(fn(&state windowState) void capture(choice) { state.wantedTracks = .Some(choice) })
+            }
+            None: {}
+        }
+        const page = data.LookupText("page", "welcome")
+        if page == "browse" { self.showPage("browse") }
+        if page == "trim" {
+            match data.Lookup("trim") {
+                Some(trimmed): {
+                    if self.Playing() { self.togglePlay() }
+                    const editor = self.ensureTrim()
+                    self.App.SetTitle(i18n.Tr("Trim"))
+                    self.parts.Stack.SetVisibleChildName("trim")
+                    const window = self.Clone()
+                    editor.RestoreState(trimmed, fn() void capture($window) { window.syncBubbles() })
+                }
+                None: {}
+            }
+        }
+        self.syncBubbles()
+    }
+}

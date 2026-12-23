@@ -1,0 +1,564 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.collections as collections
+import sinty.i18n as i18n
+import sinty.mediasources as sources
+import sinty.numeric as num
+import sit
+import sit.gio as gio
+import std.concurrent
+import std.format
+import std.text
+import texts
+
+fn videosAppId() String { "dev.sinty.videos" }
+
+/// A stream to put on the player page.
+struct PlayOrder {
+    Uri String
+    /// Request headers, names and values alternating.
+    Headers texts.List
+    Item Option<sources.MediaItem>
+    /// Where to begin in nanoseconds, or -1 to go on from the history.
+    Start i64
+}
+
+/// What the library asks of the window.
+enum LibraryEvent {
+    PlayStream(PlayOrder)
+    ShowPage(name String)
+    Notice(message String)
+    Request(what String)
+    AddressFailed(uri String)
+    HomeLoaded
+}
+
+struct libraryState {
+    resolving Option<concurrent.CancellationSource>
+    typing u32
+}
+
+/// The sources of videos with the pages that show them.
+struct VideoLibrary {
+    Host sources.MediaHost
+    Registry sources.SourceRegistry
+    Bin MediaBin
+    Browse VideoBrowsePage
+    Embed EmbedPage
+    Home VideoHomePage
+    Local sources.MediaSource
+    Events cells.Signal<LibraryEvent>
+    settings Option<gio.Settings>
+    state cells.Cell<libraryState>
+
+    fn Clone(self) VideoLibrary {
+        VideoLibrary {
+            Host = self.Host.Clone() Registry = self.Registry.Clone() Bin = self.Bin.Clone() Browse = self.Browse.Clone()
+            Embed = self.Embed.Clone() Home = self.Home.Clone() Local = self.Local.Clone() Events = self.Events.Clone()
+            settings = self.settings state = self.state.Clone()
+        }
+    }
+
+    fn notice(self, message String) void { self.Events.Emit(.Notice(message = text.Copy(message))) }
+
+    fn showPage(self, name String) void { self.Events.Emit(.ShowPage(name = text.Copy(name))) }
+
+    fn syncSettings(self) void {
+        const settings = self.settings else { return }
+        const key = texts.TrimSpace(settings.GetString("youtube-api-key"))
+        const known Option<String> = if key != "" { .Some(key) } else { .None }
+        self.Host.SetValue("youtube", "api-key", known)
+        self.Host.SetValue("peertube", "instances", .Some(settings.GetString("peertube-instances")))
+        self.Host.SetValue("peertube", "search-index", .Some(settings.GetString("peertube-search-index")))
+    }
+
+    fn OpenInBrowser(self) bool {
+        const settings = self.settings else { return false }
+        settings.GetBoolean("open-in-browser")
+    }
+
+    fn Navigate(self, id String) void {
+        self.Bin.SetActive(id)
+        if id == BinHome() {
+            self.ReloadHome()
+            self.showPage(if self.Home.HasContent() { "home" } else { "welcome" })
+            return
+        }
+        if id == BinRecent() {
+            self.Browse.SetRecentItems(self.RecentItems())
+            self.Browse.OpenRoot(.None, "", i18n.Tr("Recent"))
+        } else {
+            const source = self.Registry.Find(id) else { return }
+            self.Browse.OpenRoot(.Some(source.Clone()), "", source.Title())
+        }
+        self.showPage("browse")
+    }
+
+    fn cancelTyping(self) void {
+        const timer = cells.Change<libraryState, u32>(self.state, fn(&state libraryState) u32 {
+            const running = state.typing
+            state.typing = 0
+            running
+        })
+        if timer != 0 { discard sit.RemoveSource(timer) }
+    }
+
+    fn searchTarget(self) sources.MediaSource {
+        const shown = self.Browse.CurrentSource() else {
+            const active = self.Registry.Find(self.Bin.Active()) else { return self.Local.Clone() }
+            if active.CanSearch() return active
+            return self.Local.Clone()
+        }
+        if shown.CanSearch() return shown
+        self.Local.Clone()
+    }
+
+    fn typed(self, query String) void {
+        self.cancelTyping()
+        if text.ByteLen(query) < 2 || self.searchTarget().Id() == "youtube" { return }
+        const library = self.Clone()
+        const words = text.Copy(query)
+        const timer = sit.AddTimeout(sit.PriorityDefault(), 600, fn() bool capture($library, $words) {
+            library.state.Edit(fn(&state libraryState) void { state.typing = 0 })
+            library.Search(words)
+            false
+        })
+        self.state.Edit(fn(&state libraryState) void capture(timer) { state.typing = timer })
+    }
+
+    fn Search(self, query String) void {
+        self.cancelTyping()
+        const source = self.searchTarget()
+        self.Bin.SetActive(source.Id())
+        self.Browse.OpenSearch(source, query)
+        self.showPage("browse")
+    }
+
+    fn ReloadHome(self) void {
+        const events = self.Events.Clone()
+        self.Home.Load(self.RecentItems(), self.Local, fn() void capture($events) { events.Emit(.HomeLoaded) })
+    }
+
+    /// The videos watched last as items of their sources; those whose source is gone are left out.
+    fn RecentItems(self) collections.Vec<sources.MediaItem> {
+        var items = collections.NewVec<sources.MediaItem>()
+        const registry = self.Registry.Clone()
+        NewVideoHistory().Recent(40).Each(fn(index i32, entry HistoryEntry) void capture(&items, $registry) {
+            discard index
+            const found = recentItem(entry, registry) else { return }
+            items.Push($found)
+        })
+        items
+    }
+
+    /// Opens what a person typed or pasted: a file, a page of a known service or a video on the web.
+    fn OpenAddress(self, address String) void {
+        const uri = NormalizeAddress(address) else {
+            self.notice(i18n.Tr("Not a web address or file."))
+            return
+        }
+        if text.StartsWith(uri, "file://") {
+            const path = gio.FileUriPath(uri) else { uri + "" }
+            self.Play(sources.NewMediaItem(LocalSourceId(), "file:" + path, .Video, uriBasename(uri)))
+            return
+        }
+        self.askSource(uri, 0)
+    }
+
+    /// Asks the sources that answer addresses, one after the other from the given place.
+    fn askSource(self, uri String, first i32) void {
+        const all = self.Registry.Sources()
+        var place = first
+        while place < all.Len() {
+            const source = collections.At<sources.MediaSource>(all, place)
+            place += 1
+            if !source.Has(sources.FeatureUrls()) || !source.CanBrowse() { continue }
+            const library = self.Clone()
+            const asked = source.Clone()
+            const address = text.Copy(uri)
+            const next = place
+            const stop = concurrent.NewCancellationSource()
+            source.Browse("url:" + uri, "", stop.Token(), fn(answer Result<sources.MediaPage, sources.MediaProblem>) void capture($library, $asked, $address, next) {
+                library.answered(asked, address, next, answer)
+            })
+            return
+        }
+        self.tryStream(uri)
+    }
+
+    fn answered(self, source sources.MediaSource, uri String, next i32, answer Result<sources.MediaPage, sources.MediaProblem>) void {
+        match answer {
+            Ok(page): {
+                if page.Items.Len() == 0 {
+                    self.askSource(uri, next)
+                    return
+                }
+                const first = collections.At<sources.MediaItem>(page.Items, 0)
+                if page.Items.Len() == 1 && first.Playable {
+                    self.Play(first)
+                    return
+                }
+                self.Bin.SetActive(source.Id())
+                self.Browse.OpenRoot(.Some(source.Clone()), "url:" + uri, page.Title)
+                self.showPage("browse")
+            }
+            Err(problem): {
+                const missing = match problem.Kind {
+                    NotFound: true
+                    _: false
+                }
+                if missing && text.StartsWith(problem.Message, "This is not") {
+                    self.askSource(uri, next)
+                    return
+                }
+                self.notice(problem.Message)
+            }
+        }
+    }
+
+    fn tryStream(self, uri String) void {
+        if looksLikeMedia(uri) {
+            self.playAddress(uri)
+            return
+        }
+        const library = self.Clone()
+        const address = text.Copy(uri)
+        var call = sinty.NewHttpCall("HEAD", uri)
+        call.SetHeader("User-Agent", self.Host.UserAgent())
+        sinty.SendHttp($call, fn(answer Result<sinty.HttpAnswer, String>) void capture($library, $address) {
+            const kind = match answer {
+                Ok(found): plainContentType(found.Header("Content-Type") else { "" })
+                Err(_): ""
+            }
+            const media = text.StartsWith(kind, "video/") || text.StartsWith(kind, "audio/") || text.Contains(kind, "mpegurl") || kind == "application/dash+xml"
+            if media {
+                library.playAddress(address)
+            } else {
+                library.Events.Emit(.AddressFailed(uri = text.Copy(address)))
+            }
+        })
+    }
+
+    fn playAddress(self, uri String) void {
+        self.Events.Emit(.PlayStream(PlayOrder { Uri = text.Copy(uri) Headers = texts.NewList() Item = .None Start = -1 }))
+    }
+
+    fn OpenUri(self, uri String) void {
+        if uri == "settings:app" || uri == "settings:accounts" {
+            const opened = if uri == "settings:app" { sinty.OpenAppSettings(videosAppId()) } else { sinty.OpenSettings("accounts") }
+            if !opened { self.notice(i18n.Fill1(i18n.Tr("Settings unavailable: %s"), "dev.sinty.desktop")) }
+            return
+        }
+        self.Host.OpenExternal(uri)
+    }
+
+    fn Play(self, item sources.MediaItem) void {
+        if item.SourceId == LocalSourceId() && text.StartsWith(item.Id, "file:") {
+            const uri = gio.LocalFileUri(pathOfItem(item.Id))
+            self.Events.Emit(.PlayStream(PlayOrder { Uri = uri Headers = texts.NewList() Item = .Some(item.Clone()) Start = -1 }))
+            return
+        }
+        const resolver = self.resolverOf(item.SourceId) else {
+            if item.ExternalUrl != "" { self.OpenUri(item.ExternalUrl) }
+            return
+        }
+        if self.OpenInBrowser() && item.ExternalUrl != "" {
+            self.OpenUri(item.ExternalUrl)
+            return
+        }
+        const stop = concurrent.NewCancellationSource()
+        const token = stop.Token()
+        const asked = token.Clone()
+        var fresh Option<concurrent.CancellationSource> = .Some($stop)
+        const older = cells.Change<libraryState, Option<concurrent.CancellationSource>>(self.state, fn(&state libraryState) Option<concurrent.CancellationSource> capture(&fresh) {
+            const kept = replace fresh with .None
+            replace state.resolving with $kept
+        })
+        match older {
+            Some(running): running.Cancel()
+            None: {}
+        }
+        const library = self.Clone()
+        const wanted = item.Clone()
+        resolver.Resolve(item, token, fn(answer Result<sources.Playback, sources.MediaProblem>) void capture($library, $wanted, $asked) {
+            if asked.IsRequested() return
+            match answer {
+                Ok(playback): library.start(wanted, playback)
+                Err(problem): {
+                    const cancelled = match problem.Kind {
+                        Cancelled: true
+                        _: false
+                    }
+                    if !cancelled { library.notice(problem.Message) }
+                }
+            }
+        })
+    }
+
+    fn resolverOf(self, id String) Option<sources.MediaSource> {
+        const source = self.Registry.Find(id) else { return .None }
+        if !source.CanResolve() return .None
+        .Some(source)
+    }
+
+    fn start(self, item sources.MediaItem, playback sources.Playback) void {
+        match playback.Kind {
+            Stream: {
+                var headers = texts.NewList()
+                const names = playback.GetHeaderNames()
+                var index = 0
+                while index < names.Len() {
+                    const name = names.At(index)
+                    headers.Append(text.Copy(name))
+                    headers.Append(playback.GetHeader(name) else { "" })
+                    index += 1
+                }
+                const start = if playback.StartMs > 0 { playback.StartMs * 1000000 } else { -1 }
+                self.Events.Emit(.PlayStream(PlayOrder { Uri = text.Copy(playback.Uri) Headers = headers Item = .Some(item.Clone()) Start = start }))
+            }
+            Embed: self.startEmbed(item, playback)
+            External: self.OpenUri(if playback.Uri != "" { playback.Uri + "" } else { item.ExternalUrl + "" })
+            _: self.notice(i18n.Tr("This source has no playable videos."))
+        }
+    }
+
+    fn startEmbed(self, item sources.MediaItem, playback sources.Playback) void {
+        const player = cells.Peek<sources.EmbeddedPlayer, Option<sources.EmbeddedPlayer>>(
+            playback.EmbedPlayer,
+            .None,
+            fn(found sources.EmbeddedPlayer) Option<sources.EmbeddedPlayer> { .Some(found.Clone()) }
+        ) else {
+            self.OpenUri(if playback.Uri != "" { playback.Uri + "" } else { item.ExternalUrl + "" })
+            return
+        }
+        const key = RemoteKey(item.SourceId, item.Id)
+        const start = if playback.StartMs > 0 { playback.StartMs } else { resumeMs(key) }
+        NewVideoHistory().RecordItem(entryOfItem(item, start, item.DurationMs))
+        self.showPage("embed")
+        self.Embed.ShowPlayer(player, item, playback.Uri, start)
+    }
+
+    fn saveEmbedPosition(self) void {
+        const player = self.Embed.Player() else { return }
+        const item = self.Embed.Item() else { return }
+        const state = player.State()
+        const ended = state.DurationMs > 0 && state.PositionMs >= state.DurationMs - 15000
+        NewVideoHistory().RecordItem(entryOfItem(item, if ended { 0 } else { state.PositionMs }, state.DurationMs))
+    }
+
+    fn LeaveEmbed(self) void {
+        self.saveEmbedPosition()
+        self.Embed.Release()
+    }
+
+    fn SaveState(self) sinty.Variant {
+        var saved = sinty.NewVariantBuilder("(sa(asassasd))")
+        saved.Add(sinty.VariantText(self.Bin.Active()))
+        saved.Add(self.Browse.SaveLevels())
+        saved.End()
+    }
+
+    fn RestoreState(self, state sinty.Variant) void {
+        const active = state.At(0).Text()
+        const levels = state.At(1)
+        self.Bin.SetActive(active)
+        if active == BinRecent() { self.Browse.SetRecentItems(self.RecentItems()) }
+        if levels.Len() > 0 { self.Browse.RestoreLevels(levels, self.Registry) }
+    }
+
+    /// Plays the video of a source stored under a history key; false when the key is unknown.
+    fn OpenHistoryKey(self, key String) bool {
+        const entry = NewVideoHistory().Find(key) else { return false }
+        if !entry.Remote() return false
+        if !self.Registry.Find(entry.SourceId).IsSome() {
+            self.notice(i18n.Tr("Video source unavailable."))
+            return true
+        }
+        var item = sources.NewMediaItem(entry.SourceId, entry.ItemId, .Video, entry.Title())
+        item.ImageUrl = text.Copy(entry.ImageUrl)
+        self.Play(item)
+        true
+    }
+
+    fn Shutdown(self) void {
+        self.LeaveEmbed()
+        self.Registry.Shutdown()
+    }
+
+    fn onHome(self, event HomeEvent) void {
+        match event {
+            Play(item): self.Play(item)
+            Browse(item): {
+                self.Bin.SetActive(LocalSourceId())
+                self.Browse.OpenRoot(.Some(self.Local.Clone()), item.Id, item.Title)
+                self.showPage("browse")
+            }
+        }
+    }
+
+    fn onBrowse(self, event BrowseEvent) void {
+        match event {
+            Play(item): self.Play(item)
+            OpenUri(uri): self.OpenUri(uri)
+            Request(what): {
+                if what == "browse-local" {
+                    self.Navigate(LocalSourceId())
+                    return
+                }
+                if what == "open-folder" {
+                    const folder = VideosFolder()
+                    discard gio.MkdirWithParents(folder, 493)
+                    self.Host.OpenExternal(gio.LocalFileUri(folder))
+                    return
+                }
+                self.Events.Emit(.Request(what = text.Copy(what)))
+            }
+        }
+    }
+
+    fn onBin(self, event BinEvent) void {
+        match event {
+            Navigate(id, title): {
+                discard title
+                self.Navigate(id)
+            }
+            SearchSubmitted(query): self.Search(query)
+            SearchCleared: {
+                self.cancelTyping()
+                self.Browse.CloseSearch()
+            }
+            SearchTyped(query): self.typed(query)
+            OpenFiles: self.Events.Emit(.Request(what = "open-file"))
+            OpenAddress: self.Events.Emit(.Request(what = "open-address"))
+        }
+    }
+
+    fn sourceRemoved(self, source sources.MediaSource) void {
+        self.Bin.RemoveSource(source.Id())
+        const shown = self.Browse.CurrentSource() else { return }
+        if shown.Same(source) { self.showPage("welcome") }
+    }
+}
+
+fn resumeMs(key String) i64 {
+    const entry = NewVideoHistory().Find(key) else { return 0 }
+    if entry.Resumable() { entry.Position / 1000000 } else { 0 }
+}
+
+/// The history entry of an item of a source; times in milliseconds.
+fn entryOfItem(item sources.MediaItem, positionMs i64, durationMs i64) HistoryEntry {
+    HistoryEntry {
+        Uri = RemoteKey(item.SourceId, item.Id) Position = positionMs * 1000000 Duration = durationMs * 1000000 Played = 0
+        SourceId = text.Copy(item.SourceId) ItemId = text.Copy(item.Id) StoredTitle = text.Copy(item.Title) ImageUrl = text.Copy(item.ImageUrl)
+    }
+}
+
+fn recentItem(entry HistoryEntry, registry sources.SourceRegistry) Option<sources.MediaItem> {
+    var item = if entry.Remote() {
+        sources.NewMediaItem(entry.SourceId, entry.ItemId, .Video, entry.Title())
+    } else {
+        const path = gio.FileUriPath(entry.Uri) else { "" }
+        sources.NewMediaItem(LocalSourceId(), "file:" + if path != "" { path + "" } else { entry.Uri + "" }, .Video, entry.Title())
+    }
+    if entry.Remote() {
+        const source = registry.Find(entry.SourceId) else { return .None }
+        item.ImageUrl = text.Copy(entry.ImageUrl)
+        item.Subtitle = source.Title()
+    } else {
+        match gio.FileUriPath(entry.Uri) {
+            Some(path): item.SetExtra("thumbnail-file", path)
+            None: {}
+        }
+    }
+    item.DurationMs = entry.Duration / 1000000
+    if entry.Resumable() && entry.Duration > 0 {
+        item.SetExtra("progress", format.F64(sinty.FloatOf(entry.Position) / sinty.FloatOf(entry.Duration)))
+    }
+    .Some(item)
+}
+
+/// The address behind what a person typed, or nothing when it is neither a file nor a web address.
+fn NormalizeAddress(typed String) Option<String> {
+    const trimmed = texts.TrimSpace(typed)
+    if trimmed == "" || text.Contains(trimmed, "\n") || text.Contains(trimmed, " ") return .None
+    if text.StartsWith(trimmed, "/") return .Some(gio.LocalFileUri(trimmed))
+    if text.StartsWith(trimmed, "file://") || text.StartsWith(trimmed, "http://") || text.StartsWith(trimmed, "https://") return .Some(trimmed)
+    if text.StartsWith(trimmed, "www.") || text.StartsWith(trimmed, "youtu.be/") || text.StartsWith(trimmed, "youtube.com/") || text.StartsWith(trimmed, "m.youtube.com/") {
+        return .Some("https://" + trimmed)
+    }
+    .None
+}
+
+fn looksLikeMedia(uri String) bool {
+    const path = texts.Split(uri, 63).At(0)
+    const lower = gio.Utf8Strdown(path)
+    if text.EndsWith(lower, ".m3u8") || text.EndsWith(lower, ".mpd") return true
+    IsVideoName(path, "") || text.EndsWith(lower, ".mp3") || text.EndsWith(lower, ".ogg") || text.EndsWith(lower, ".flac")
+}
+
+fn plainContentType(header String) String {
+    texts.TrimSpace(texts.Split(header, 59).At(0))
+}
+
+fn videosSettings() Option<gio.Settings> {
+    if !gio.SettingsSchemaLookup(videosAppId()).IsSome() return .None
+    .Some(gio.NewSettings(videosAppId()))
+}
+
+fn NewVideoLibrary(window sinty.AppWindow) VideoLibrary {
+    const host = sources.NewAppMediaHost(videosAppId(), sources.KindVideo(), "Singularity-Videos/0.1")
+    host.AttachWindow(window.Window)
+    const plugins = sinty.NewAppPluginHost(videosAppId(), "videos", sinty.PluginSettings())
+    const loaded = plugins.Clone()
+    const library = VideoLibrary {
+        Registry = sources.NewSourceRegistry(host, .Some($plugins)) Host = host Bin = NewMediaBin() Browse = NewVideoBrowsePage()
+        Embed = NewEmbedPage() Home = NewVideoHomePage() Local = NewLocalVideosSource(VideosFolder())
+        Events = cells.NewSignal<LibraryEvent>() settings = videosSettings()
+        state = cells.NewCell<libraryState>(libraryState { resolving = .None typing = 0 })
+    }
+    connectLibrary(library)
+    library.Registry.AddBuiltin(library.Local)
+    library.Host.LoadAccounts()
+    loaded.Load()
+    library
+}
+
+fn connectLibrary(library VideoLibrary) void {
+    const told = library.Clone()
+    library.Host.OnMessage(fn(source String, message String) void capture($told) {
+        discard source
+        told.notice(message)
+    })
+    match library.settings {
+        Some(settings): {
+            const changed = library.Clone()
+            discard settings.OnChanged("", fn(key String) void capture($changed) {
+                discard key
+                changed.syncSettings()
+            })
+        }
+        None: {}
+    }
+    library.syncSettings()
+    const home = library.Clone()
+    discard library.Home.Events.Connect(fn(event HomeEvent) void capture($home) { home.onHome(event) })
+    const browse = library.Clone()
+    discard library.Browse.Events.Connect(fn(event BrowseEvent) void capture($browse) { browse.onBrowse(event) })
+    const bin = library.Clone()
+    discard library.Bin.Events.Connect(fn(event BinEvent) void capture($bin) { bin.onBin(event) })
+    const embed = library.Clone()
+    discard library.Embed.OpenUri.Connect(fn(uri String) void capture($embed) { embed.OpenUri(uri) })
+    const moved = library.Clone()
+    discard library.Embed.StateChanged.Connect(fn() void capture($moved) { moved.saveEmbedPosition() })
+    const added = library.Clone()
+    library.Registry.OnSourceAdded(fn(source sources.MediaSource) void capture($added) {
+        added.Bin.AddSource(source)
+        const page = added.Browse.Clone()
+        const id = source.Id()
+        discard source.OnChanged(fn() void capture($page, $id) { page.RefreshIfShowing(id) })
+    })
+    const removed = library.Clone()
+    library.Registry.OnSourceRemoved(fn(source sources.MediaSource) void capture($removed) { removed.sourceRemoved(source) })
+}

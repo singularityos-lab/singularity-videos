@@ -1,0 +1,86 @@
+package trim
+
+import sinty
+import sinty.i18n as i18n
+import sinty.media as media
+import sinty.numeric as num
+import std.text
+
+/// What a file holds, as plain values that can leave the worker that read them.
+struct probedFile {
+    duration i64
+    hasVideo bool
+    hasAudio bool
+    width i32
+    height i32
+    storageWidth i32
+    rateNum i32
+    rateDen i32
+}
+
+fn readFile(uri String) Result<probedFile, String> {
+    const info = media.DiscoverMedia(uri, 20 * SecondNs()) else problem { return .Err(problem) }
+    if !info.Ok() return .Err(i18n.Tr("Couldn't read the file."))
+    const videos = info.VideoCount()
+    const audios = info.AudioCount()
+    if videos == 0 && audios == 0 return .Err(i18n.Tr("The file has no audio or video."))
+    var found = probedFile {
+        duration = info.Duration()
+        hasVideo = false
+        hasAudio = audios > 0
+        width = 0
+        height = 0
+        storageWidth = 0
+        rateNum = 30
+        rateDen = 1
+    }
+    var at = 0
+    while at < videos && !found.hasVideo {
+        const video = info.Video(at)
+        at += 1
+        if video.IsImage { continue }
+        found.hasVideo = true
+        found.width = video.Width
+        found.height = video.Height
+        if video.PixelNum > 0 && video.PixelDen > 0 && video.PixelNum != video.PixelDen {
+            found.storageWidth = video.Width
+            found.width = num.RoundInt(f64.From(video.Width) * f64.From(video.PixelNum) / f64.From(video.PixelDen))
+        }
+        if video.RateNum > 0 && video.RateDen > 0 {
+            found.rateNum = video.RateNum
+            found.rateDen = video.RateDen
+        }
+    }
+    if found.duration <= 0 return .Err(i18n.Tr("Unknown file length."))
+    .Ok(found)
+}
+
+fn clipOf(uri String, found probedFile) EditClip {
+    const clip = NewEditClip(uri, found.duration)
+    clip.SetStreams(found.hasVideo, found.hasAudio)
+    clip.SetSize(found.width, found.height)
+    clip.SetStorageWidth(found.storageWidth)
+    clip.SetRate(found.rateNum, found.rateDen)
+    clip
+}
+
+/// Reads a file and makes a clip of it. It blocks.
+fn ProbeClipNow(uri String) Result<EditClip, String> {
+    const found = readFile(uri) else problem { return .Err(problem) }
+    .Ok(clipOf(uri, found))
+}
+
+/// Reads a file on a worker and hands its clip, or the problem, to done.
+fn ProbeClip(uri String, $done fn(Result<EditClip, String>) void) void {
+    const read = text.Copy(uri)
+    const kept = text.Copy(uri)
+    discard sinty.RunWithResult<Result<probedFile, String>>(
+        fn() Result<probedFile, String> capture($read) { readFile(read) },
+        fn(result Result<probedFile, String>) void capture($done, $kept) {
+            match result {
+                Ok(found): { done(.Ok(clipOf(kept, found))) }
+                Err(problem): { done(.Err(text.Copy(problem))) }
+            }
+        }
+    )
+}

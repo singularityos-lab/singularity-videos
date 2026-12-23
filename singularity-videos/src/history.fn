@@ -1,0 +1,200 @@
+package main
+
+import keyfile
+import sinty
+import sinty.collections as collections
+import sinty.i18n as i18n
+import sit
+import sit.gio as gio
+import std.bytes
+import std.text
+import texts
+
+fn historyLimit() i32 { 30 }
+
+/// A video that was played, and how far.
+struct HistoryEntry implements collections.Cloner<HistoryEntry> {
+    Uri String
+    Position i64
+    Duration i64
+    Played i64
+    SourceId String
+    ItemId String
+    StoredTitle String
+    ImageUrl String
+
+    fn Clone(self) HistoryEntry {
+        HistoryEntry {
+            Uri = text.Copy(self.Uri) Position = self.Position Duration = self.Duration Played = self.Played
+            SourceId = text.Copy(self.SourceId) ItemId = text.Copy(self.ItemId)
+            StoredTitle = text.Copy(self.StoredTitle) ImageUrl = text.Copy(self.ImageUrl)
+        }
+    }
+
+    /// Whether the video comes from a source other than a plain address.
+    fn Remote(self) bool {
+        text.ByteLen(self.SourceId) > 0 && text.ByteLen(self.ItemId) > 0
+    }
+
+    fn Title(self) String {
+        if text.ByteLen(self.StoredTitle) > 0 return text.Copy(self.StoredTitle)
+        withoutExtension(uriBasename(self.Uri))
+    }
+
+    /// Whether enough was played, and enough is left, to offer to go on.
+    fn Resumable(self) bool {
+        self.Position > 10000000000 && (self.Duration <= 0 || self.Position < self.Duration - 15000000000)
+    }
+}
+
+/// The name of a file without its last extension.
+fn withoutExtension(name String) String {
+    const dot = texts.LastIndexOf(name, ".")
+    if dot > 0 { texts.Slice(name, 0, dot) } else { text.Copy(name) }
+}
+
+/// The last part of an address, unescaped.
+fn uriBasename(uri String) String {
+    const path = gio.FileUriPath(uri) else {
+        const bare = texts.Split(uri, 63).At(0)
+        const last = gio.PathBasename(bare)
+        const plain = gio.UriUnescape(last, "", false) else { return last }
+        return plain
+    }
+    gio.PathBasename(path)
+}
+
+/// The videos played last, kept in the user data directory.
+struct VideoHistory {
+    path String
+
+    fn load(self) keyfile.KeyFile {
+        const file = keyfile.Open(self.path, keyfile.NoFlags()) else { return keyfile.New() }
+        file
+    }
+
+    /// Every entry, the one played last first.
+    fn Entries(self) collections.Vec<HistoryEntry> {
+        const file = self.load()
+        const groups = file.Groups()
+        var list = collections.NewVec<HistoryEntry>()
+        var index = 0
+        while index < groups.Len() {
+            const entry = entryOf(file, groups.At(index))
+            var place = list.Len()
+            while place > 0 && collections.At<HistoryEntry>(list, place - 1).Played < entry.Played { place -= 1 }
+            list.Insert(place, $entry)
+            index += 1
+        }
+        list
+    }
+
+    /// The entries that can still be played, at most limit of them.
+    fn Recent(self, limit i32) collections.Vec<HistoryEntry> {
+        var list = collections.NewVec<HistoryEntry>()
+        if !sinty.FileHistoryEnabled() return list
+        const all = self.Entries()
+        var index = 0
+        while index < all.Len() && list.Len() < limit {
+            const entry = collections.At<HistoryEntry>(all, index)
+            index += 1
+            if !entry.Remote() && isMissingFile(entry.Uri) continue
+            list.Push($entry)
+        }
+        list
+    }
+
+    fn Find(self, uri String) Option<HistoryEntry> {
+        const all = self.Entries()
+        var index = 0
+        while index < all.Len() {
+            const entry = collections.At<HistoryEntry>(all, index)
+            if entry.Uri == uri return .Some(entry)
+            index += 1
+        }
+        .None
+    }
+
+    fn Record(self, uri String, position i64, duration i64) void {
+        self.RecordItem(HistoryEntry { Uri = text.Copy(uri) Position = position Duration = duration Played = 0 SourceId = "" ItemId = "" StoredTitle = "" ImageUrl = "" })
+    }
+
+    /// Stores an entry as played now, and drops the oldest one when there are too many.
+    fn RecordItem(self, entry HistoryEntry) void {
+        const group = entry.Uri
+        if !sinty.FileHistoryEnabled() || text.ByteLen(group) == 0 return
+        var file = self.load()
+        discard file.SetInt64(group, "position", entry.Position)
+        discard file.SetInt64(group, "duration", entry.Duration)
+        if text.ByteLen(entry.SourceId) > 0 {
+            discard file.SetString(group, "source", entry.SourceId)
+            discard file.SetString(group, "item", entry.ItemId)
+        }
+        if text.ByteLen(entry.StoredTitle) > 0 { discard file.SetString(group, "title", entry.StoredTitle) }
+        if text.ByteLen(entry.ImageUrl) > 0 { discard file.SetString(group, "image", entry.ImageUrl) }
+        discard file.SetInt64(group, "played", gio.GetRealTime() / 1000000)
+        const groups = file.Groups()
+        if groups.Len() > historyLimit() {
+            var oldest = ""
+            var oldestTime i64 = 9223372036854775807
+            var index = 0
+            while index < groups.Len() {
+                const name = groups.At(index)
+                const played = file.Int64(name, "played") else { 0 }
+                if played < oldestTime {
+                    oldestTime = played
+                    oldest = name
+                }
+                index += 1
+            }
+            if text.ByteLen(oldest) > 0 { discard file.RemoveGroup(oldest) }
+        }
+        self.write(file)
+    }
+
+    fn Clear(self) void {
+        self.write(keyfile.New())
+    }
+
+    fn write(self, file keyfile.KeyFile) void {
+        discard gio.MkdirWithParents(gio.PathDirname(self.path), 448)
+        match gio.FileSetContents(self.path, bytes.FromText(file.Text())) {
+            Ok: {}
+            Err(problem): sit.Warning("videos", "videos history: " + problem.Message)
+        }
+    }
+}
+
+fn entryOf(file keyfile.KeyFile, group String) HistoryEntry {
+    const position = file.Int64(group, "position") else { 0 }
+    const duration = file.Int64(group, "duration") else { 0 }
+    const played = file.Int64(group, "played") else { 0 }
+    const source = file.String(group, "source") else { "" }
+    const item = file.String(group, "item") else { "" }
+    const title = file.String(group, "title") else { "" }
+    const image = file.String(group, "image") else { "" }
+    HistoryEntry {
+        Uri = text.Copy(group) Position = position Duration = duration Played = played
+        SourceId = source ItemId = item StoredTitle = title ImageUrl = image
+    }
+}
+
+fn isMissingFile(uri String) bool {
+    const path = gio.FileUriPath(uri) else { return false }
+    !gio.FileTest(path, gio.FileTestExists())
+}
+
+fn NewVideoHistory() VideoHistory {
+    VideoHistory { path = gio.BuildFilename3(gio.XdgUserDataDir(), "singularity-videos", "history.ini") }
+}
+
+/// The key under which an item of a source is stored.
+fn RemoteKey(sourceId String, itemId String) String {
+    "videos-source:" + gio.UriEscapeString(sourceId, "", false) + "/" + gio.UriEscapeString(itemId, "", false)
+}
+
+/// The title of an entry, with the place to go on from when there is one.
+fn HistoryLabel(entry HistoryEntry) String {
+    if entry.Resumable() return i18n.Fill2(i18n.Tr("%s, at %s"), entry.Title(), FormatPlayTime(entry.Position))
+    entry.Title()
+}

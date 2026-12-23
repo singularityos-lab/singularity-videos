@@ -1,0 +1,210 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.collections as collections
+import sinty.media as media
+import sinty.numeric as num
+import sit
+import std.format
+
+fn thumbnailHeight() i32 { 72 }
+
+fn peaksPerSecond() i64 { 50 }
+
+fn waveRate() i64 { 8000 }
+
+/// A thumbnail that arrived, or nothing when its frame could not be read.
+struct stripThumbnail implements collections.Cloner<stripThumbnail> {
+    texture Option<sit.Texture>
+
+    fn Clone(self) stripThumbnail { stripThumbnail { texture = self.texture } }
+}
+
+struct stripState {
+    thumbnails collections.Vec<stripThumbnail>
+    wave Option<media.Waveform>
+}
+
+/// The thumbnails and the loudness of one clip, read by workers while the timeline already shows it.
+struct MediaStrip implements collections.Cloner<MediaStrip> {
+    /// Fires when a thumbnail or the waveform is ready.
+    Changed cells.Signal0
+    uri String
+    duration i64
+    stopped sinty.SharedCounter
+    state cells.Cell<stripState>
+
+    fn Clone(self) MediaStrip {
+        MediaStrip { Changed = self.Changed.Clone() uri = self.uri duration = self.duration stopped = self.stopped.Clone() state = self.state.Clone() }
+    }
+
+    fn ThumbnailCount(self) i32 {
+        cells.Read<stripState, i32>(self.state, fn(state stripState) i32 { state.thumbnails.Len() })
+    }
+
+    fn Thumbnail(self, index i32) Option<sit.Texture> {
+        cells.Read<stripState, Option<sit.Texture>>(self.state, fn(state stripState) Option<sit.Texture> capture(index) {
+            if index < 0 || index >= state.thumbnails.Len() return .None
+            collections.At<stripThumbnail>(state.thumbnails, index).texture
+        })
+    }
+
+    /// How many loudness values there are; none until the sound was read.
+    fn PeakCount(self) i64 {
+        cells.Read<stripState, i64>(self.state, fn(state stripState) i64 {
+            cells.Peek<media.Waveform, i64>(state.wave, 0, fn(wave media.Waveform) i64 { wave.Len() })
+        })
+    }
+
+    /// The loudest value from one place up to another, that one left out.
+    fn Peak(self, from i64, to i64) f64 {
+        cells.Read<stripState, f64>(self.state, fn(state stripState) f64 capture(from, to) {
+            cells.Peek<media.Waveform, f64>(state.wave, 0.0, fn(wave media.Waveform) f64 capture(from, to) { wave.Peak(from, to) })
+        })
+    }
+
+    fn Stop(self) void {
+        self.stopped.Set(1)
+    }
+
+    fn isStopped(self) bool {
+        self.stopped.Get() != 0
+    }
+
+    /// Starts reading; returns at once.
+    fn Load(self, thumbnails i32, hasVideo bool, hasAudio bool) void {
+        const count = if hasVideo { num.MaxInt(1, thumbnails) } else { 0 }
+        self.state.Edit(fn(&state stripState) void capture(count) {
+            state.thumbnails = collections.NewVec<stripThumbnail>()
+            var index = 0
+            while index < count {
+                state.thumbnails.Push(stripThumbnail { texture = .None })
+                index += 1
+            }
+        })
+        if hasVideo { self.loadFrames(count) }
+        if hasAudio { self.loadWave() }
+    }
+
+    fn loadFrames(self, count i32) void {
+        const uri = self.uri
+        const strip = self.Clone()
+        discard sinty.RunWithResult<Option<media.Element>>($fn() Option<media.Element> capture(uri) { openFrames(uri) }, fn(opened Option<media.Element>) void capture($strip, count) {
+            const graph = opened else { return }
+            strip.nextFrame(graph, 0, count)
+        })
+    }
+
+    fn nextFrame(self, graph media.Element, index i32, count i32) void {
+        if index >= count || self.isStopped() {
+            const last = graph.Share()
+            discard sinty.RunWithResult<bool>($fn() bool capture($last) { last.SetState(.Null) }, fn(done bool) void { discard done })
+            return
+        }
+        const time = num.LongOfReal((f64.From(index) + 0.5) * sinty.FloatOf(self.duration) / f64.From(count))
+        const strip = self.Clone()
+        const reader = graph.Share()
+        const next = graph.Share()
+        discard sinty.RunWithResult<Option<media.Sample>>($fn() Option<media.Sample> capture($reader, time) { readFrame(reader, time) }, fn(read Option<media.Sample>) void capture($strip, $next, index, count) {
+            match read {
+                Some(sample): strip.keepFrame(index, sample)
+                None: {}
+            }
+            strip.nextFrame(next, index + 1, count)
+        })
+    }
+
+    fn keepFrame(self, index i32, sample media.Sample) void {
+        const texture = media.SampleTexture(sample) else { return }
+        const kept = cells.Change<stripState, bool>(self.state, fn(&state stripState) bool capture(index, texture) {
+            if index >= state.thumbnails.Len() return false
+            state.thumbnails.Edit(index, fn(&slot stripThumbnail) void capture(texture) { slot.texture = .Some(texture) })
+            true
+        })
+        if !kept {
+            sit.ReleasePaintable(texture)
+            return
+        }
+        self.Changed.Emit()
+    }
+
+    fn loadWave(self) void {
+        const uri = self.uri
+        const stopped = self.stopped.Clone()
+        const counted = self.duration * peaksPerSecond() / 1000000000
+        const buckets = if counted > 1 { counted } else { 1 }
+        const strip = self.Clone()
+        discard sinty.RunWithResult<Option<media.Waveform>>($fn() Option<media.Waveform> capture(uri, $stopped, buckets) { readWave(uri, stopped, buckets) }, fn(read Option<media.Waveform>) void capture($strip) {
+            if strip.isStopped() || !read.IsSome() return
+            var pending = read
+            strip.state.Edit(fn(&state stripState) void capture(&pending) { state.wave = replace pending with .None })
+            strip.Changed.Emit()
+        })
+    }
+
+    /// Gives the thumbnails back to the toolkit; the strip shows nothing afterwards.
+    fn Release(self) void {
+        self.Stop()
+        const thumbnails = cells.Change<stripState, collections.Vec<stripThumbnail>>(self.state, fn(&state stripState) collections.Vec<stripThumbnail> {
+            replace state.thumbnails with collections.NewVec<stripThumbnail>()
+        })
+        thumbnails.Each(fn(index i32, thumbnail stripThumbnail) void {
+            discard index
+            match thumbnail.texture {
+                Some(texture): sit.ReleasePaintable(texture)
+                None: {}
+            }
+        })
+    }
+}
+
+fn NewMediaStrip(uri String, duration i64) MediaStrip {
+    MediaStrip {
+        Changed = cells.NewSignal0() uri = uri duration = duration stopped = sinty.NewSharedCounter(0)
+        state = cells.NewCell<stripState>(stripState { thumbnails = collections.NewVec<stripThumbnail>() wave = .None })
+    }
+}
+
+/// Opens a file through a description whose decoder is called src, taking only streams of one kind.
+fn openStrip(uri String, description String, caps String, kind String) Option<media.Element> {
+    const graph = media.ParsePipeline(description) else problem {
+        sit.Warning("videos", kind + " unavailable: " + problem)
+        return .None
+    }
+    const source = graph.Find("src") else { return .None }
+    discard source.SetText("uri", uri)
+    discard source.Set("caps", caps)
+    .Some(graph)
+}
+
+fn openFrames(uri String) Option<media.Element> {
+    const graph = openStrip(uri, "uridecodebin name=src expose-all-streams=false ! videoconvert ! videoscale ! video/x-raw,format=RGBA,height=" + format.I32(thumbnailHeight()) + ",pixel-aspect-ratio=1/1 ! appsink name=sink sync=false max-buffers=1", "video/x-raw(ANY)", "thumbnails") else { return .None }
+    discard graph.SetState(.Paused)
+    if !graph.WaitState(20000000000) {
+        discard graph.SetState(.Null)
+        return .None
+    }
+    .Some(graph)
+}
+
+fn readFrame(graph media.Element, time i64) Option<media.Sample> {
+    const sink = graph.Find("sink") else { return .None }
+    discard graph.Seek(1.0, media.SeekFlush() + media.SeekAccurate(), time, -1)
+    discard graph.WaitState(10000000000)
+    sink.PullPreroll(5000000000)
+}
+
+fn readWave(uri String, stopped sinty.SharedCounter, buckets i64) Option<media.Waveform> {
+    const graph = openStrip(uri, "uridecodebin name=src expose-all-streams=false ! audioconvert ! audioresample ! audio/x-raw,format=F32LE,channels=1,rate=8000 ! appsink name=sink sync=false", "audio/x-raw(ANY)", "waveform") else { return .None }
+    const sink = graph.Find("sink") else { return .None }
+    const wave = media.NewWaveform(buckets, waveRate() / peaksPerSecond())
+    discard graph.SetState(.Playing)
+    while stopped.Get() == 0 {
+        const sample = sink.Pull(5000000000) else { break }
+        wave.Add(sample, waveRate())
+    }
+    discard graph.SetState(.Null)
+    if stopped.Get() != 0 return .None
+    .Some(wave)
+}

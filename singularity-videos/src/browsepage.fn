@@ -1,0 +1,731 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.collections as collections
+import sinty.i18n as i18n
+import sinty.mediasources as sources
+import sinty.numeric as num
+import sit
+import std.concurrent
+import std.format
+import std.text
+import texts
+
+/// A place in the library: a folder of a source, the results of a search, or the videos watched last.
+struct BrowseLevel implements collections.Cloner<BrowseLevel> {
+    Source Option<sources.MediaSource>
+    /// The container on show, empty for the root of the source.
+    Node String
+    Title String
+    /// The words looked for, empty when browsing.
+    Query String
+    Items collections.Vec<sources.MediaItem>
+    NextToken String
+    Total i32
+    Scroll f64
+
+    fn Clone(self) BrowseLevel {
+        BrowseLevel {
+            Source = copiedSource(self.Source) Node = text.Copy(self.Node) Title = text.Copy(self.Title) Query = text.Copy(self.Query)
+            Items = collections.CloneVec(self.Items) NextToken = text.Copy(self.NextToken) Total = self.Total Scroll = self.Scroll
+        }
+    }
+
+    fn SourceId(self) String {
+        cells.Peek<sources.MediaSource, String>(self.Source, "", fn(source sources.MediaSource) String { source.Id() })
+    }
+}
+
+fn copiedSource(source Option<sources.MediaSource>) Option<sources.MediaSource> {
+    match source {
+        Some(found): .Some(found.Clone())
+        None: .None
+    }
+}
+
+fn NewBrowseLevel(source Option<sources.MediaSource>, node String, title String, query String) BrowseLevel {
+    BrowseLevel {
+        Source = copiedSource(source) Node = text.Copy(node) Title = text.Copy(title) Query = text.Copy(query)
+        Items = collections.NewVec<sources.MediaItem>() NextToken = "" Total = -1 Scroll = 0.0
+    }
+}
+
+/// What a person asks for on the browse page.
+enum BrowseEvent {
+    Play(sources.MediaItem)
+    OpenUri(uri String)
+    Request(what String)
+}
+
+struct browseState {
+    levels collections.Vec<BrowseLevel>
+    recent collections.Vec<sources.MediaItem>
+    /// The items behind the tiles, by the place of the tile.
+    shown collections.Vec<sources.MediaItem>
+    statusUri String
+    stop Option<concurrent.CancellationSource>
+    generation u32
+    loadingMore bool
+}
+
+/// The page with the videos of a source as a grid of tiles.
+struct VideoBrowsePage {
+    Root sit.Box
+    Events cells.Signal<BrowseEvent>
+    LevelChanged cells.Signal0
+    back sit.Button
+    title sit.Label
+    count sit.Label
+    stack sit.Stack
+    scroll sit.ScrolledWindow
+    grid sit.FlowBox
+    status sinty.StatusPage
+    statusAction sit.Button
+    state cells.Cell<browseState>
+
+    fn Clone(self) VideoBrowsePage {
+        VideoBrowsePage {
+            Root = self.Root Events = self.Events.Clone() LevelChanged = self.LevelChanged.Clone() back = self.back
+            title = self.title count = self.count stack = self.stack scroll = self.scroll grid = self.grid
+            status = self.status statusAction = self.statusAction state = self.state.Clone()
+        }
+    }
+
+    fn depth(self) i32 {
+        cells.Read<browseState, i32>(self.state, fn(state browseState) i32 { state.levels.Len() })
+    }
+
+    fn Current(self) Option<BrowseLevel> {
+        cells.Read<browseState, Option<BrowseLevel>>(self.state, fn(state browseState) Option<BrowseLevel> {
+            if state.levels.Len() == 0 return .None
+            .Some(collections.At<BrowseLevel>(state.levels, state.levels.Len() - 1))
+        })
+    }
+
+    fn CurrentSource(self) Option<sources.MediaSource> {
+        const level = self.Current() else { return .None }
+        copiedSource(level.Source)
+    }
+
+    fn CanGoBack(self) bool { self.depth() > 1 }
+
+    fn SetRecentItems(self, items collections.Vec<sources.MediaItem>) void {
+        self.state.Edit(fn(&state browseState) void capture(items) { state.recent = collections.CloneVec(items) })
+    }
+
+    fn changeCurrent(self, change fn(&BrowseLevel) void) void {
+        self.state.Edit(fn(&state browseState) void capture(change) {
+            const last = state.levels.Len() - 1
+            if last < 0 return
+            discard state.levels.Edit(last, fn(&level BrowseLevel) void capture(change) { change(&level) })
+        })
+    }
+
+    /// The open levels, for the next start.
+    fn SaveLevels(self) sinty.Variant {
+        const place = self.scroll.GetVadjustment().GetValue()
+        const levels = cells.Read<browseState, collections.Vec<BrowseLevel>>(self.state, fn(state browseState) collections.Vec<BrowseLevel> { collections.CloneVec(state.levels) })
+        var builder = sinty.NewVariantBuilder("a(asassasd)")
+        levels.Each(fn(index i32, level BrowseLevel) void capture(&builder, levels, place) {
+            var entry = sinty.NewVariantBuilder("(asassasd)")
+            entry.Add(optionalText(level.SourceId()))
+            entry.Add(optionalText(level.Node))
+            entry.Add(sinty.VariantText(level.Title))
+            entry.Add(optionalText(level.Query))
+            entry.Add(sinty.VariantDouble(if index == levels.Len() - 1 { place } else { level.Scroll }))
+            builder.Add(entry.End())
+        })
+        builder.End()
+    }
+
+    fn RestoreLevels(self, levels sinty.Variant, registry sources.SourceRegistry) void {
+        var restored = collections.NewVec<BrowseLevel>()
+        var index = 0
+        while index < levels.Len() {
+            const saved = levels.At(index)
+            index += 1
+            const id = presentText(saved.At(0))
+            const source Option<sources.MediaSource> = if id == "" { .None } else { registry.Find(id) }
+            if id != "" && !source.IsSome() continue
+            var level = NewBrowseLevel(source, presentText(saved.At(1)), saved.At(2).Text(), presentText(saved.At(3)))
+            level.Scroll = saved.At(4).Double()
+            restored.Push($level)
+        }
+        self.state.Edit(fn(&state browseState) void capture($restored) { state.levels = restored })
+        self.Reload()
+    }
+
+    fn OpenRoot(self, source Option<sources.MediaSource>, node String, title String) void {
+        self.state.Edit(fn(&state browseState) void { state.levels.Clear() })
+        self.push(NewBrowseLevel(source, node, title, ""))
+    }
+
+    fn OpenSearch(self, source sources.MediaSource, query String) void {
+        self.state.Edit(fn(&state browseState) void {
+            var base = -1
+            state.levels.Each(fn(index i32, level BrowseLevel) void capture(&base) { if level.Query == "" { base = index } })
+            if base < 0 {
+                state.levels.Clear()
+                return
+            }
+            const kept = collections.At<BrowseLevel>(state.levels, base)
+            state.levels.Clear()
+            state.levels.Push($kept)
+        })
+        self.push(NewBrowseLevel(.Some(source.Clone()), "", i18n.Fill1(i18n.Tr("Results for “%s”"), query), query))
+    }
+
+    fn CloseSearch(self) void {
+        const level = self.Current() else { return }
+        if level.Query != "" { self.GoBack() }
+    }
+
+    fn push(self, $level BrowseLevel) void {
+        const place = self.scroll.GetVadjustment().GetValue()
+        self.changeCurrent(fn(&older BrowseLevel) void capture(place) { older.Scroll = place })
+        self.state.Edit(fn(&state browseState) void capture($level) { state.levels.Push($level) })
+        self.Reload()
+    }
+
+    fn GoBack(self) void {
+        if !self.CanGoBack() return
+        self.state.Edit(fn(&state browseState) void { discard state.levels.Pop() })
+        const level = self.Current() else { return }
+        if level.Items.Len() > 0 {
+            self.render(level)
+            const adjustment = self.scroll.GetVadjustment()
+            const place = level.Scroll
+            discard sit.AddIdle(sit.PriorityDefaultIdle(), fn() bool capture(adjustment, place) {
+                adjustment.SetValue(place)
+                false
+            })
+            self.updateHeader()
+        } else {
+            self.Reload()
+        }
+        self.LevelChanged.Emit()
+    }
+
+    fn Reload(self) void {
+        if self.depth() == 0 return
+        self.changeCurrent(fn(&level BrowseLevel) void {
+            level.Items.Clear()
+            level.NextToken = ""
+            level.Total = -1
+        })
+        const source = concurrent.NewCancellationSource()
+        var fresh Option<concurrent.CancellationSource> = .Some($source)
+        const older = cells.Change<browseState, Option<concurrent.CancellationSource>>(self.state, fn(&state browseState) Option<concurrent.CancellationSource> capture(&fresh) {
+            state.generation += 1
+            const kept = replace fresh with .None
+            replace state.stop with $kept
+        })
+        match older {
+            Some(running): running.Cancel()
+            None: {}
+        }
+        self.updateHeader()
+        self.stack.SetVisibleChildName("loading")
+        self.fetch("")
+        self.LevelChanged.Emit()
+    }
+
+    fn RefreshIfShowing(self, sourceId String) void {
+        const level = self.Current() else { return }
+        if sourceId != "" && level.SourceId() == sourceId { self.Reload() }
+    }
+
+    fn token(self) Option<concurrent.Cancellation> {
+        cells.Read<browseState, Option<concurrent.Cancellation>>(self.state, fn(state browseState) Option<concurrent.Cancellation> {
+            cells.Peek<concurrent.CancellationSource, Option<concurrent.Cancellation>>(state.stop, .None, fn(source concurrent.CancellationSource) Option<concurrent.Cancellation> { .Some(source.Token()) })
+        })
+    }
+
+    fn generation(self) u32 {
+        cells.Read<browseState, u32>(self.state, fn(state browseState) u32 { state.generation })
+    }
+
+    fn fetch(self, token String) void {
+        const level = self.Current() else { return }
+        const stop = self.token() else { return }
+        const generation = self.generation()
+        const first = token == ""
+        const page = self.Clone()
+        const answer = sinty.NewCallback<Result<sources.MediaPage, sources.MediaProblem>>(fn(found Result<sources.MediaPage, sources.MediaProblem>) void capture($page, generation, first) {
+            page.receive(found, generation, first)
+        })
+        const source = copiedSource(level.Source) else {
+            var recent = sources.NewMediaPage(level.Title)
+            recent.Items = cells.Read<browseState, collections.Vec<sources.MediaItem>>(self.state, fn(state browseState) collections.Vec<sources.MediaItem> { collections.CloneVec(state.recent) })
+            recent.Total = recent.Items.Len()
+            answer.Call(.Ok($recent))
+            return
+        }
+        if level.Query != "" {
+            if !source.CanSearch() {
+                answer.Call(.Err(sources.NewProblem(.Unsupported, i18n.Tr("This source cannot search"))))
+                return
+            }
+            source.Search(level.Query, sources.KindVideo(), token, stop, fn(found Result<sources.MediaPage, sources.MediaProblem>) void capture($answer) { answer.Call(found) })
+            return
+        }
+        if !source.CanBrowse() {
+            answer.Call(.Err(sources.NewProblem(.Unsupported, i18n.Tr("This source has no browsable library"))))
+            return
+        }
+        source.Browse(level.Node, token, stop, fn(found Result<sources.MediaPage, sources.MediaProblem>) void capture($answer) { answer.Call(found) })
+    }
+
+    fn receive(self, found Result<sources.MediaPage, sources.MediaProblem>, generation u32, first bool) void {
+        if !first { self.state.Edit(fn(&state browseState) void { state.loadingMore = false }) }
+        if generation != self.generation() return
+        match found {
+            Ok(page): self.showPage(page, first)
+            Err(problem): { if first { self.showProblem(problem) } }
+        }
+    }
+
+    fn showPage(self, page sources.MediaPage, first bool) void {
+        self.changeCurrent(fn(&level BrowseLevel) void capture(page, first) {
+            if first && page.Title != "" && level.Query == "" && level.Node != "" { level.Title = text.Copy(page.Title) }
+            page.Items.Each(fn(index i32, item sources.MediaItem) void capture(&level) {
+                discard index
+                level.Items.Push(item.Clone())
+            })
+            level.NextToken = text.Copy(page.NextToken)
+            level.Total = page.Total
+        })
+        const level = self.Current() else { return }
+        if first && page.Items.Len() == 0 {
+            self.showEmpty(level, page)
+            if self.stack.GetVisibleChildName() != "section" { self.updateHeader() }
+            return
+        }
+        if first {
+            self.render(level)
+        } else {
+            self.appendTiles(page.Items)
+        }
+        self.updateHeader()
+    }
+
+    fn showEmpty(self, level BrowseLevel, page sources.MediaPage) void {
+        if level.Query != "" {
+            self.showStatus("system-search", i18n.Tr("No Results"), i18n.Tr("Try other words."), "", "")
+            return
+        }
+        if !level.Source.IsSome() {
+            const section = self.showSection("document-open-recent", i18n.Tr("Recent"), i18n.Tr("No videos watched yet."))
+            self.addSectionStep(section, "folder-open", i18n.Tr("Open Video"), i18n.Tr("Play a video from your device"), "open-file")
+            self.addSectionStep(section, "folder-videos", i18n.Tr("Browse Your Videos"), i18n.Tr("See the videos in your Videos folder"), "browse-local")
+            return
+        }
+        if level.Node == "" && level.SourceId() == LocalSourceId() {
+            const notice = if page.Notice != "" { text.Copy(page.Notice) } else { i18n.Tr("Your Videos folder is empty.") }
+            const section = self.showSection("folder-videos", i18n.Tr("Videos"), notice)
+            self.addSectionStep(section, "folder-open", i18n.Tr("Open Video"), i18n.Tr("Play a video from anywhere on your device"), "open-file")
+            self.addSectionStep(section, "folder-videos", i18n.Tr("Open Videos Folder"), i18n.Tr("Add videos to the folder in Files"), "open-folder")
+            return
+        }
+        if level.Node == "" && page.ActionUri != "" {
+            const settings = page.ActionUri == "settings:app"
+            const title = cells.Peek<sources.MediaSource, String>(level.Source, "", fn(source sources.MediaSource) String { source.Title() })
+            const section = self.showSection("video-x-generic", title, page.Notice)
+            const icon = if settings { "applications-engineering" } else { "singularity-account-generic" }
+            const label = if settings { i18n.Tr("Open Settings") } else { i18n.Tr("Open Online Accounts") }
+            const hint = if settings { i18n.Tr("Change the settings of Videos") } else { i18n.Tr("Add an account and switch on Videos") }
+            self.addSectionStep(section, icon, label, hint, page.ActionUri)
+            return
+        }
+        self.showStatus("folder-videos", i18n.Tr("Nothing Here"), page.Notice, page.ActionLabel, page.ActionUri)
+    }
+
+    fn showProblem(self, problem sources.MediaProblem) void {
+        match problem.Kind {
+            Cancelled: {}
+            NeedsAccount: self.showStatus("dialog-password", i18n.Tr("Sign-In Needed"), problem.Message, i18n.Tr("Online Accounts"), "settings:accounts")
+            AuthFailed: self.showStatus("dialog-password", i18n.Tr("Sign-In Needed"), problem.Message, i18n.Tr("Online Accounts"), "settings:accounts")
+            NotConfigured: self.showStatus("applications-engineering", i18n.Tr("Setup Needed"), problem.Message, i18n.Tr("Settings"), "settings:app")
+            RateLimited: self.showStatus("dialog-warning", i18n.Tr("Too Many Requests"), problem.Message, i18n.Tr("Try Again"), "retry")
+            _: self.showStatus("network-error", i18n.Tr("Could Not Load"), problem.Message, i18n.Tr("Try Again"), "retry")
+        }
+    }
+
+    fn showStatus(self, icon String, title String, description String, label String, uri String) void {
+        self.status.SetIconName(icon)
+        self.status.SetTitle(title)
+        self.status.SetDescription(description)
+        self.state.Edit(fn(&state browseState) void capture(uri) { state.statusUri = text.Copy(uri) })
+        self.statusAction.SetLabel(label)
+        self.statusAction.SetVisible(label != "")
+        self.stack.SetVisibleChildName("status")
+    }
+
+    fn showSection(self, icon String, title String, subtitle String) sinty.WelcomePage {
+        match self.stack.GetChildByName("section") {
+            Some(old): self.stack.Remove(old)
+            None: {}
+        }
+        const page = sinty.NewWelcomePage(icon, title, subtitle)
+        page.SetSection(true)
+        discard self.stack.AddNamed(page.Root, "section")
+        self.stack.SetVisibleChildName("section")
+        self.title.SetLabel("")
+        self.count.SetLabel("")
+        page
+    }
+
+    fn addSectionStep(self, page sinty.WelcomePage, icon String, label String, description String, what String) void {
+        const events = self.Events.Clone()
+        const wanted = text.Copy(what)
+        page.AddAction(icon, label, description, fn() void capture($events, $wanted) {
+            if text.StartsWith(wanted, "settings:") {
+                events.Emit(.OpenUri(uri = text.Copy(wanted)))
+                return
+            }
+            events.Emit(.Request(what = text.Copy(wanted)))
+        })
+    }
+
+    fn loadMore(self) void {
+        const level = self.Current() else { return }
+        if level.NextToken == "" return
+        const busy = cells.Change<browseState, bool>(self.state, fn(&state browseState) bool {
+            if state.loadingMore return true
+            state.loadingMore = true
+            false
+        })
+        if !busy { self.fetch(level.NextToken) }
+    }
+
+    fn render(self, level BrowseLevel) void {
+        self.grid.RemoveAll()
+        self.state.Edit(fn(&state browseState) void { state.shown.Clear() })
+        self.appendTiles(level.Items)
+        self.stack.SetVisibleChildName("items")
+        self.scroll.GetVadjustment().SetValue(0.0)
+    }
+
+    fn appendTiles(self, items collections.Vec<sources.MediaItem>) void {
+        const page = self.Clone()
+        items.Each(fn(index i32, item sources.MediaItem) void capture($page) {
+            discard index
+            page.state.Edit(fn(&state browseState) void capture(item) { state.shown.Push(item.Clone()) })
+            page.grid.Append(page.tile(item))
+        })
+    }
+
+    fn tile(self, item sources.MediaItem) sit.FlowBoxChild {
+        const child = sit.NewFlowBoxChild()
+        child.AddCssClass("videos-tile")
+        const box = sit.NewBox(.Vertical, 4)
+        box.SetSizeRequest(posterWidth(), -1)
+        box.SetHalign(.Center)
+        box.SetValign(.Start)
+        box.SetMarginTop(6)
+        box.SetMarginBottom(6)
+        box.SetMarginStart(6)
+        box.SetMarginEnd(6)
+        box.Append(tilePicture(item))
+        const title = sit.NewLabel(item.Title)
+        title.SetEllipsize(.End)
+        title.SetLines(2)
+        title.SetWrap(true)
+        title.SetWrapMode(.WordChar)
+        title.SetMaxWidthChars(22)
+        title.SetWidthChars(22)
+        title.SetXalign(0.0)
+        title.SetYalign(0.0)
+        title.SetMarginTop(4)
+        title.AddCssClass("heading")
+        box.Append(title)
+        const detail = tileDetail(item)
+        if detail != "" {
+            const label = sit.NewLabel(detail)
+            label.SetEllipsize(.End)
+            label.SetMaxWidthChars(22)
+            label.SetWidthChars(22)
+            label.SetXalign(0.0)
+            label.AddCssClass("dim-label")
+            label.AddCssClass("caption")
+            box.Append(label)
+        }
+        child.SetChild(box)
+        child.SetTooltipText(if item.Subtitle != "" { item.Title + "\n" + item.Subtitle } else { text.Copy(item.Title) })
+        self.attachMenu(child, item)
+        child
+    }
+
+    fn attachMenu(self, child sit.FlowBoxChild, item sources.MediaItem) void {
+        const click = sit.NewGestureClick()
+        click.SetButton(3)
+        const page = self.Clone()
+        const target = item.Clone()
+        discard click.OnPressed(fn(count i32, x f64, y f64) void capture($page, $target, child) {
+            discard count
+            page.showMenu(child, target, num.Int(x), num.Int(y))
+        })
+        child.AddController(click)
+    }
+
+    fn showMenu(self, child sit.FlowBoxChild, item sources.MediaItem, x i32, y i32) void {
+        const menu = sinty.NewContextMenu(child)
+        menu.PointAt(x, y)
+        if item.Playable {
+            const page = self.Clone()
+            const played = item.Clone()
+            menu.AddItem(i18n.Tr("Play"), "media-playback-start-symbolic", fn() void capture($page, $played) { page.activate(played) })
+        }
+        if item.Browsable {
+            const page = self.Clone()
+            const opened = item.Clone()
+            menu.AddItem(i18n.Tr("Open"), "go-next-symbolic", fn() void capture($page, $opened) { page.activate(opened) })
+        }
+        if item.ExternalUrl != "" {
+            menu.AddSeparator()
+            const events = self.Events.Clone()
+            const address = text.Copy(item.ExternalUrl)
+            const label = if item.ExternalLabel != "" { text.Copy(item.ExternalLabel) } else { i18n.Tr("Open in Browser") }
+            menu.AddItem(label, "web-browser-symbolic", fn() void capture($events, $address) { events.Emit(.OpenUri(uri = text.Copy(address))) })
+        }
+        menu.Popup()
+    }
+
+    fn activate(self, item sources.MediaItem) void {
+        if item.Browsable {
+            self.push(NewBrowseLevel(self.CurrentSource(), item.Id, item.Title, ""))
+            return
+        }
+        if !item.Playable {
+            if item.ExternalUrl != "" { self.Events.Emit(.OpenUri(uri = text.Copy(item.ExternalUrl))) }
+            return
+        }
+        self.Events.Emit(.Play(item.Clone()))
+    }
+
+    fn activateTile(self, index i32) void {
+        const found = cells.Read<browseState, Option<sources.MediaItem>>(self.state, fn(state browseState) Option<sources.MediaItem> capture(index) {
+            if index < 0 || index >= state.shown.Len() return .None
+            .Some(collections.At<sources.MediaItem>(state.shown, index))
+        })
+        const item = found else { return }
+        self.activate(item)
+    }
+
+    fn pressStatus(self) void {
+        const uri = cells.Read<browseState, String>(self.state, fn(state browseState) String { text.Copy(state.statusUri) })
+        if uri == "retry" {
+            self.Reload()
+            return
+        }
+        if uri != "" { self.Events.Emit(.OpenUri(uri = uri)) }
+    }
+
+    fn updateHeader(self) void {
+        self.back.SetVisible(self.CanGoBack())
+        const level = self.Current() else {
+            self.title.SetLabel("")
+            self.count.SetLabel("")
+            return
+        }
+        self.title.SetLabel(level.Title)
+        const label = countLabel(level)
+        self.count.SetLabel(label)
+        self.count.SetVisible(label != "")
+    }
+}
+
+/// How many videos or items a level has, or nothing when it is empty.
+fn countLabel(level BrowseLevel) String {
+    const total = if level.Total >= 0 { level.Total } else { level.Items.Len() }
+    if total <= 0 || level.Items.Len() == 0 return ""
+    var videos = 0
+    level.Items.Each(fn(index i32, item sources.MediaItem) void capture(&videos) {
+        discard index
+        if item.Playable { videos += 1 }
+    })
+    if videos == level.Items.Len() return i18n.Fill1(i18n.TrN("%d video", "%d videos", total), format.I32(total))
+    i18n.Fill1(i18n.TrN("%d item", "%d items", total), format.I32(total))
+}
+
+fn optionalText(value String) sinty.Variant {
+    var values = texts.NewList()
+    if value != "" { values.Append(text.Copy(value)) }
+    sinty.VariantStrings(values)
+}
+
+fn presentText(value sinty.Variant) String {
+    if value.Len() > 0 { value.At(0).Text() } else { "" }
+}
+
+fn iconOfItem(item sources.MediaItem) String {
+    match item.Kind {
+        Channel: "avatar-default"
+        Folder: "folder-videos"
+        _: "video-x-generic"
+    }
+}
+
+fn tileDetail(item sources.MediaItem) String {
+    const video = match item.Kind {
+        Video: true
+        _: false
+    }
+    if item.Attribution == "" || item.Attribution == item.Subtitle || !video || item.SourceId == LocalSourceId() { return text.Copy(item.Subtitle) }
+    if item.Subtitle != "" { item.Subtitle + ", " + item.Attribution } else { text.Copy(item.Attribution) }
+}
+
+fn tilePicture(item sources.MediaItem) sit.Overlay {
+    const frame = sit.NewOverlay()
+    frame.SetHalign(.Start)
+    const poster = NewPosterFrame()
+    const icon = sit.NewImageFromIconName(iconOfItem(item))
+    icon.SetPixelSize(64)
+    icon.SetHalign(.Center)
+    icon.SetValign(.Center)
+    frame.SetChild(poster.Widget)
+    frame.AddOverlay(icon)
+    if !sources.IsContainer(item.Kind) { poster.Widget.AddCssClass("videos-poster-video") }
+    loadPicture(item, fn(texture sit.Texture) void capture($poster, icon) {
+        poster.SetPaintable(texture)
+        icon.SetVisible(false)
+        poster.Widget.AddCssClass("videos-poster-video")
+    })
+    const live = item.Extra("live") == "true"
+    if item.DurationMs > 0 || live {
+        const badge = sit.NewLabel(if live { i18n.Tr("Live") } else { item.DisplayDuration() })
+        badge.AddCssClass("videos-duration")
+        badge.AddCssClass("numeric")
+        badge.SetHalign(.End)
+        badge.SetValign(.End)
+        badge.SetMarginEnd(6)
+        badge.SetMarginBottom(6)
+        frame.AddOverlay(badge)
+    }
+    if item.GetExtra("progress").IsSome() {
+        const bar = sit.NewProgressBar()
+        bar.SetFraction(progressOf(item))
+        bar.SetValign(.End)
+        bar.AddCssClass("videos-progress")
+        frame.AddOverlay(bar)
+    }
+    frame
+}
+
+struct browseHeader {
+    root sit.Box
+    back sit.Button
+    title sit.Label
+    count sit.Label
+}
+
+fn newBrowseHeader() browseHeader {
+    const header = sit.NewBox(.Horizontal, 8)
+    header.AddCssClass("videos-browse-header")
+    header.SetMarginStart(24)
+    header.SetMarginEnd(24)
+    header.SetMarginBottom(8)
+    sinty.ApplyViewEdge(header)
+    const back = sit.NewButtonFromIconName("go-previous-symbolic")
+    back.AddCssClass("flat")
+    back.SetTooltipText(i18n.Tr("Back (Alt+Left)"))
+    back.SetValign(.Center)
+    header.Append(back)
+    const titles = sit.NewBox(.Vertical, 2)
+    titles.SetHexpand(true)
+    titles.SetValign(.Center)
+    const title = sit.NewLabel("")
+    title.AddCssClass("title-2")
+    title.SetXalign(0.0)
+    title.SetEllipsize(.End)
+    const count = sit.NewLabel("")
+    count.AddCssClass("dim-label")
+    count.SetXalign(0.0)
+    titles.Append(title)
+    titles.Append(count)
+    header.Append(titles)
+    browseHeader { root = header back = back title = title count = count }
+}
+
+fn newTileGrid() sit.FlowBox {
+    const grid = sit.NewFlowBox()
+    grid.SetSelectionMode(.None)
+    grid.SetHomogeneous(true)
+    grid.SetHalign(.Start)
+    grid.SetMinChildrenPerLine(1)
+    grid.SetMaxChildrenPerLine(8)
+    grid.SetColumnSpacing(16)
+    grid.SetRowSpacing(20)
+    grid.SetValign(.Start)
+    grid.SetActivateOnSingleClick(true)
+    grid.AddCssClass("videos-grid")
+    grid
+}
+
+fn NewVideoBrowsePage() VideoBrowsePage {
+    const root = sit.NewBox(.Vertical, 0)
+    root.SetHexpand(true)
+    root.SetVexpand(true)
+    root.AddCssClass("videos-browse")
+    const header = newBrowseHeader()
+    root.Append(header.root)
+    const stack = sit.NewStack()
+    stack.SetVexpand(true)
+    stack.SetTransitionType(.Crossfade)
+    stack.SetTransitionDuration(150)
+    const grid = newTileGrid()
+    const content = sit.NewBox(.Vertical, 0)
+    content.SetMarginStart(24)
+    content.SetMarginEnd(24)
+    content.SetMarginTop(8)
+    content.SetMarginBottom(24)
+    content.Append(grid)
+    const scroll = sit.NewScrolledWindow()
+    scroll.SetPolicy(.Never, .Automatic)
+    scroll.SetVexpand(true)
+    scroll.SetChild(content)
+    discard stack.AddNamed(scroll, "items")
+    const spinner = sit.NewSpinner()
+    spinner.SetSpinning(true)
+    spinner.SetSizeRequest(32, 32)
+    spinner.SetHalign(.Center)
+    spinner.SetValign(.Center)
+    discard stack.AddNamed(spinner, "loading")
+    const status = sinty.NewStatusPage("", "", "")
+    status.Root.SetVexpand(true)
+    const button = sit.NewButtonWithLabel("")
+    button.AddCssClass("pill")
+    button.SetHalign(.Center)
+    status.SetChild(.Some(button.AsWidget()))
+    discard stack.AddNamed(status.Root, "status")
+    discard stack.AddNamed(sit.NewBox(.Vertical, 0), "section")
+    root.Append(stack)
+    const page = VideoBrowsePage {
+        Root = root Events = cells.NewSignal<BrowseEvent>() LevelChanged = cells.NewSignal0() back = header.back
+        title = header.title count = header.count stack = stack scroll = scroll grid = grid status = status statusAction = button
+        state = cells.NewCell<browseState>(browseState {
+            levels = collections.NewVec<BrowseLevel>() recent = collections.NewVec<sources.MediaItem>()
+            shown = collections.NewVec<sources.MediaItem>() statusUri = "" stop = .None generation = 0 loadingMore = false
+        })
+    }
+    connectBrowse(page)
+    page.updateHeader()
+    page
+}
+
+fn connectBrowse(page VideoBrowsePage) void {
+    const backed = page.Clone()
+    discard page.back.OnClicked(fn() void capture($backed) { backed.GoBack() })
+    const picked = page.Clone()
+    discard page.grid.OnChildActivated(fn(child sit.FlowBoxChild) void capture($picked) { picked.activateTile(child.GetIndex()) })
+    const scrolled = page.Clone()
+    discard page.scroll.OnEdgeReached(fn(edge sit.PositionType) void capture($scrolled) {
+        match edge {
+            Bottom: scrolled.loadMore()
+            _: {}
+        }
+    })
+    const pressed = page.Clone()
+    discard page.statusAction.OnClicked(fn() void capture($pressed) { pressed.pressStatus() })
+}

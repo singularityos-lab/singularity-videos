@@ -1,0 +1,190 @@
+package main
+
+import sinty
+import sinty.collections as collections
+import sinty.i18n as i18n
+import sinty.mediasources as sources
+import sit.gio as gio
+import std.concurrent
+import std.format
+import std.fs
+import std.text
+import texts
+
+fn LocalSourceId() String { "local" }
+
+fn isDefaultRoot(path String) bool {
+    path == "" || path == gio.HomeDirectory()
+}
+
+/// The folder whose videos the library shows.
+fn VideosFolder() String {
+    const folder = gio.GetUserSpecialDir(.Videos) else { "" }
+    if isDefaultRoot(folder) return gio.BuildFilename(gio.HomeDirectory(), "Videos")
+    folder
+}
+
+/// Tells a video by its type or by the extension of its name.
+fn IsVideoName(name String, contentType String) bool {
+    if text.StartsWith(contentType, "video/") return true
+    const lower = texts.Lower(name)
+    const extensions = [".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi", ".ogv", ".mpg", ".mpeg", ".ts", ".wmv", ".flv"]
+    for extension in extensions {
+        if text.EndsWith(lower, extension) return true
+    }
+    false
+}
+
+fn titleOfFile(name String) String { withoutExtension(name) }
+
+/// A folder or a video found on disk.
+struct foundFile implements collections.Cloner<foundFile> {
+    path String
+    title String
+    folder bool
+    modified i64
+
+    fn Clone(self) foundFile {
+        foundFile { path = text.Copy(self.path) title = text.Copy(self.title) folder = self.folder modified = self.modified }
+    }
+}
+
+/// The folders and then the videos of a folder, each in reading order.
+fn listVideos(path String, stop concurrent.Cancellation) collections.Vec<foundFile> {
+    var folders = collections.NewVec<foundFile>()
+    var files = collections.NewVec<foundFile>()
+    var reader = fs.OpenDir(path) else { return files }
+    while !stop.IsRequested() {
+        const next = reader.Next() else { break }
+        const name = next else { break }
+        if text.StartsWith(name, ".") continue
+        const child = gio.BuildFilename(path, name)
+        const facts = gio.Stat(child) else { continue }
+        if (facts.Mode & 61440) == 16384 {
+            folders.Push(foundFile { path = child title = text.Copy(name) folder = true modified = 0 })
+            continue
+        }
+        if !IsVideoName(name, "") && !text.StartsWith(gio.ContentTypeGuess(.Some(text.Copy(name)), .None, 0).Mime, "video/") continue
+        files.Push(foundFile { path = child title = titleOfFile(name) folder = false modified = facts.Mtime })
+    }
+    discard reader.Close()
+    folders.Sort(fn(one foundFile, two foundFile) i32 { gio.Utf8Collate(one.title, two.title) })
+    files.Sort(fn(one foundFile, two foundFile) i32 { sinty.CompareFilenames(one.title, two.title) })
+    files.Each(fn(index i32, file foundFile) void capture(&folders) {
+        discard index
+        folders.Push(file.Clone())
+    })
+    folders
+}
+
+/// The videos under a folder whose title holds the words, at most 200 of them.
+fn searchVideos(root String, query String, stop concurrent.Cancellation) collections.Vec<foundFile> {
+    const wanted = gio.Utf8Casefold(query)
+    var matches = collections.NewVec<foundFile>()
+    var queue = texts.NewList()
+    queue.Append(text.Copy(root))
+    var visited = 0
+    while visited < queue.Len() && visited < 200 && matches.Len() < 200 && !stop.IsRequested() {
+        const folder = queue.At(visited)
+        visited += 1
+        listVideos(folder, stop).Each(fn(index i32, file foundFile) void capture(&queue, &matches, wanted) {
+            discard index
+            if file.folder {
+                queue.Append(text.Copy(file.path))
+                return
+            }
+            if text.Contains(gio.Utf8Casefold(file.title), wanted) { matches.Push(file.Clone()) }
+        })
+    }
+    matches
+}
+
+fn itemOfFile(file foundFile) sources.MediaItem {
+    if file.folder return sources.NewMediaItem(LocalSourceId(), "dir:" + file.path, .Folder, file.title)
+    var item = sources.NewMediaItem(LocalSourceId(), "file:" + file.path, .Video, file.title)
+    if file.modified > 0 {
+        match gio.NewDateTimeFromUnixLocal(file.modified) {
+            Some(date): { item.Year = date.GetYear() }
+            None: {}
+        }
+        item.SetExtra("modified", format.I64(file.modified))
+    }
+    item.StreamUri = gio.LocalFileUri(file.path)
+    item.SetExtra("thumbnail-file", file.path)
+    item
+}
+
+fn pageOfFiles(title String, files collections.Vec<foundFile>) sources.MediaPage {
+    var page = sources.NewMediaPage(title)
+    files.Each(fn(index i32, file foundFile) void capture(&page) {
+        discard index
+        page.Add(itemOfFile(file))
+    })
+    page.Total = page.Items.Len()
+    page
+}
+
+fn answerPage(request sources.PageRequest, page sources.MediaPage) void {
+    if request.Stop.IsRequested() {
+        request.Done.Call(.Err(sources.NewProblem(.Cancelled, "")))
+        return
+    }
+    request.Done.Call(.Ok(page.Clone()))
+}
+
+fn copyRequest(request sources.PageRequest) sources.PageRequest {
+    sources.PageRequest {
+        Node = text.Copy(request.Node) Query = text.Copy(request.Query) Kinds = request.Kinds
+        Token = text.Copy(request.Token) Stop = request.Stop.Clone() Done = request.Done.Clone()
+    }
+}
+
+fn browseLocal(request sources.PageRequest, root String) void {
+    const atRoot = request.Node == ""
+    const path = if atRoot { text.Copy(root) } else { texts.Slice(request.Node, 4, text.ByteLen(request.Node)) }
+    const title = if atRoot { i18n.Tr("Videos") } else { gio.PathBasename(path) }
+    const asked = copyRequest(request)
+    discard sinty.RunCancellable<collections.Vec<foundFile>>(request.Stop, fn(stop concurrent.Cancellation) collections.Vec<foundFile> capture($path) {
+        listVideos(path, stop)
+    }, fn(files collections.Vec<foundFile>) void capture($asked, $title, atRoot) {
+        var page = pageOfFiles(title, files)
+        if atRoot && page.Items.Len() == 0 { page.Notice = i18n.Tr("No videos in your Videos folder.") }
+        answerPage(asked, page)
+    })
+}
+
+fn searchLocal(request sources.PageRequest, root String) void {
+    const path = text.Copy(root)
+    const query = text.Copy(request.Query)
+    const title = i18n.Fill1(i18n.Tr("Results for “%s”"), query)
+    const asked = copyRequest(request)
+    discard sinty.RunCancellable<collections.Vec<foundFile>>(request.Stop, fn(stop concurrent.Cancellation) collections.Vec<foundFile> capture($path, $query) {
+        searchVideos(path, query, stop)
+    }, fn(files collections.Vec<foundFile>) void capture($asked, $title) {
+        answerPage(asked, pageOfFiles(title, files))
+    })
+}
+
+/// The source of the videos kept in a folder of this computer.
+fn NewLocalVideosSource(root String) sources.MediaSource {
+    const source = sources.NewMediaSource(sources.SourceInfo {
+        Id = LocalSourceId() Title = i18n.Tr("Videos") IconName = "folder-videos-symbolic" Kinds = sources.KindVideo()
+        Features = sources.FeatureBrowse() | sources.FeatureSearch() | sources.FeaturePlay() AccountCapability = ""
+    })
+    const browsed = text.Copy(root)
+    source.SetBrowse(fn(request sources.PageRequest) void capture($browsed) { browseLocal(request, browsed) })
+    const searched = text.Copy(root)
+    source.SetSearch(fn(request sources.PageRequest) void capture($searched) { searchLocal(request, searched) })
+    source.SetResolve(fn(request sources.PlayRequest) void {
+        const id = request.Item.Id
+        if !text.StartsWith(id, "file:") {
+            request.Done.Call(.Err(sources.NewProblem(.NotFound, i18n.Tr("Unknown item"))))
+            return
+        }
+        request.Done.Call(.Ok(sources.StreamPlayback(gio.LocalFileUri(pathOfItem(id)))))
+    })
+    source
+}
+
+/// The path in the id of a local file.
+fn pathOfItem(id String) String { texts.Slice(id, 5, text.ByteLen(id)) }

@@ -1,0 +1,142 @@
+package trim
+
+import sinty
+import sinty.collections as col
+import std.text
+
+/// A clip as an exporter sees it.
+struct plannedClip {
+    uri String
+    hasVideo bool
+    hasAudio bool
+    pixelWidth i32
+    height i32
+}
+
+/// A kept part and the clip it comes from.
+struct plannedPart {
+    clip plannedClip
+    start i64
+    end i64
+    offset i64
+
+    fn length(self) i64 {
+        self.end - self.start
+    }
+}
+
+/// Everything an exporter needs, taken from the edit when the export starts so it can run in a worker.
+struct ExportPlan {
+    parts col.Vec<plannedPart>
+    rotation i32
+    crop CropBox
+    format ExportFormat
+    preset ExportPreset
+    encoders EncoderSet
+    width i32
+    height i32
+    rate FrameRate
+    Total i64
+    path String
+    useGes bool
+
+    fn BackendId(self) String {
+        if self.useGes return "ges"
+        "pipeline"
+    }
+
+    fn Path(self) String { text.Copy(self.path) }
+}
+
+/// Fixes what to export: the edit as it is now, the format, the quality and the file to write.
+fn NewExportPlan(edits EditList, format ExportFormat, preset ExportPreset, path String, backend ExportChoice) ExportPlan {
+    const size = edits.OutputSize(preset)
+    var parts = col.NewVec<plannedPart>()
+    edits.Segments().Each(fn(index i32, segment Segment) void capture(edits, &parts) {
+        discard index
+        const clip = edits.Clip(segment.ClipIndex) else { return }
+        parts.Push(plannedPart {
+            clip = plannedClip {
+                uri = text.Copy(segment.Uri)
+                hasVideo = clip.HasVideo()
+                hasAudio = clip.HasAudio()
+                pixelWidth = clip.PixelWidth()
+                height = clip.Height()
+            }
+            start = segment.Start
+            end = segment.End
+            offset = segment.OutputOffset
+        })
+    })
+    ExportPlan {
+        parts = parts
+        rotation = edits.Rotation()
+        crop = edits.Crop()
+        format = format
+        preset = preset
+        encoders = ResolveEncoders(format)
+        width = size.Width
+        height = size.Height
+        rate = edits.OutputFramerate()
+        Total = edits.OutputDuration()
+        path = text.Copy(path)
+        useGes = backend.useGes
+    }
+}
+
+/// The parts per million of an export that are done, shared with the thread that shows them.
+struct ExportProgress {
+    done sinty.SharedCounter
+    stop sinty.SharedCounter
+
+    fn Clone(self) ExportProgress {
+        ExportProgress { done = self.done.Clone() stop = self.stop.Clone() }
+    }
+
+    fn Fraction(self) f64 {
+        f64.From(self.done.Get()) / 1000000.0
+    }
+
+    /// Asks the export to stop.
+    fn Cancel(self) void {
+        self.stop.Set(1)
+    }
+
+    fn Cancelled(self) bool {
+        self.stop.Get() != 0
+    }
+
+    fn reach(self, position i64, total i64) void {
+        if total <= 0 return
+        const share = sinty.FloatOf(position) / sinty.FloatOf(total) * 1000000.0
+        const parts = i32.From(within(whole64(share), 0, 1000000)) else { 0 }
+        self.done.Set(parts)
+    }
+}
+
+fn NewExportProgress() ExportProgress {
+    ExportProgress { done = sinty.NewSharedCounter(0) stop = sinty.NewSharedCounter(0) }
+}
+
+/// How an export ended: complete, cancelled when Problem is empty, or failed.
+struct ExportResult {
+    Complete bool
+    Problem String
+}
+
+fn exportFailed(problem String) ExportResult {
+    ExportResult { Complete = false Problem = text.Copy(problem) }
+}
+
+extern c fn sleepMicros(micros u32) i32 as usleep
+
+fn pauseShortly() void {
+    // SAFETY: sleeping has no preconditions.
+    unsafe { discard sleepMicros(5000) }
+}
+
+/// Waits a tenth of a second, the pace at which progress is shown.
+fn WaitProgressTick() void {
+    // SAFETY: sleeping has no preconditions.
+    unsafe { discard sleepMicros(100000) }
+}

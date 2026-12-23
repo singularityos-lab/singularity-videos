@@ -1,0 +1,291 @@
+package main
+
+import gvariant
+import sinty
+import sinty.i18n as i18n
+import sinty.numeric as num
+import sinty.textrecognition as textrecognition
+import sit
+import std.format
+import std.text
+
+/// The controls over the picture and the pages of the window.
+struct playerParts {
+    Stack sit.Stack
+    Hinge sinty.HingeSplit
+    Overlay sit.Overlay
+    Picture sit.Picture
+    OverlayBox sit.Box
+    Controls sit.WidgetRef
+    Elapsed sit.Label
+    Remaining sit.Button
+    Volume sit.MenuButton
+    VolumeScale sit.Scale
+    VolumeValue sit.Label
+    Play sit.Button
+    Tracks sit.MenuButton
+    Speed sit.MenuButton
+    SpeedLabel sit.Label
+    Fullscreen sit.Button
+    ErrorPage sinty.StatusPage
+    ErrorButton sit.Button
+    Welcome sinty.WelcomePage
+}
+
+/// The buttons in the bubbles of the window.
+struct playerBubbles {
+    Sidebar sit.Button
+    Back sit.Button
+    Open sit.Button
+    Trim sit.Button
+    Share sit.Button
+    TrimDone sit.Button
+    TrimExport sit.Button
+    Browser sit.Button
+    Together sit.Label
+    /// The row the bubbles sit in, faded with the controls.
+    Row Option<sit.WidgetRef>
+}
+
+fn controlButton(icon String, tooltip String, command String, style String) sit.Button {
+    const button = sit.NewButtonFromIconName(icon)
+    button.SetTooltipText(tooltip)
+    button.SetActionName(command)
+    button.AddCssClass(style)
+    button
+}
+
+fn controlMenu(icon String, tooltip String, style String) sit.MenuButton {
+    const button = sit.NewMenuButton()
+    if icon != "" { button.SetIconName(icon) }
+    button.SetTooltipText(tooltip)
+    button.AddCssClass(style)
+    button.SetDirection(.Up)
+    button
+}
+
+struct controlRow {
+    box sit.Box
+    elapsed sit.Label
+    remaining sit.Button
+    volume sit.MenuButton
+    play sit.Button
+    tracks sit.MenuButton
+    speed sit.MenuButton
+    fullscreen sit.Button
+}
+
+fn newControlRow(seek SeekBar) controlRow {
+    const controls = sit.NewBox(.Vertical, 2)
+    controls.AddCssClass("videos-controls")
+    const seekRow = sit.NewBox(.Horizontal, 10)
+    const elapsed = sit.NewLabel("0:00")
+    elapsed.SetXalign(0.0)
+    elapsed.SetWidthChars(5)
+    elapsed.AddCssClass("videos-time")
+    seekRow.Append(elapsed)
+    const slot = sit.NewBox(.Horizontal, 0)
+    slot.SetHexpand(true)
+    slot.Append(seek.Widget)
+    seekRow.Append(slot)
+    const remaining = sit.NewButtonWithLabel("0:00")
+    remaining.SetTooltipText(i18n.Tr("Show Total Time"))
+    remaining.AddCssClass("videos-time-toggle")
+    remaining.AddCssClass("videos-time")
+    seekRow.Append(remaining)
+    controls.Append(seekRow)
+
+    const row = sit.NewCenterBox()
+    const startGroup = sit.NewBox(.Horizontal, 2)
+    const volume = controlMenu("audio-volume-high-symbolic", i18n.Tr("Volume"), "videos-ctrl")
+    startGroup.Append(volume)
+    row.SetStartWidget(startGroup)
+    const middle = sit.NewBox(.Horizontal, 10)
+    middle.Append(controlButton("media-seek-backward-symbolic", i18n.Tr("Back 10 Seconds"), "win.skip-back", "videos-ctrl"))
+    const play = controlButton("media-playback-start-symbolic", i18n.Tr("Play"), "win.play-pause", "videos-play")
+    play.AddCssClass("videos-ctrl")
+    play.AddCssClass("circular")
+    sinty.FocusSetPrimary(play, true)
+    middle.Append(play)
+    middle.Append(controlButton("media-seek-forward-symbolic", i18n.Tr("Forward 10 Seconds"), "win.skip-forward", "videos-ctrl"))
+    row.SetCenterWidget(middle)
+    const endGroup = sit.NewBox(.Horizontal, 2)
+    const tracks = controlMenu("media-view-subtitles-symbolic", i18n.Tr("Subtitles and Audio"), "videos-ctrl")
+    tracks.SetVisible(false)
+    endGroup.Append(tracks)
+    const speed = controlMenu("", i18n.Tr("Playback Speed"), "videos-speed")
+    speed.AddCssClass("videos-ctrl")
+    endGroup.Append(speed)
+    const fullscreen = controlButton("view-fullscreen-symbolic", i18n.Tr("Fullscreen"), "win.fullscreen", "videos-ctrl")
+    endGroup.Append(fullscreen)
+    row.SetEndWidget(endGroup)
+    controls.Append(row)
+    controlRow { box = controls elapsed = elapsed remaining = remaining volume = volume play = play tracks = tracks speed = speed fullscreen = fullscreen }
+}
+
+struct volumeControl {
+    scale sit.Scale
+    value sit.Label
+}
+
+fn buildVolumePopover(button sit.MenuButton) volumeControl {
+    const box = sit.NewBox(.Horizontal, 8)
+    box.AddCssClass("videos-volume")
+    const mute = sit.NewToggleButton()
+    mute.SetIconName("audio-volume-muted-symbolic")
+    mute.SetTooltipText(i18n.Tr("Mute"))
+    mute.SetActionName("win.mute")
+    box.Append(mute)
+    const scale = sit.NewScaleWithRange(.Horizontal, 0.0, 100.0, 1.0)
+    scale.SetDrawValue(false)
+    scale.SetHexpand(true)
+    scale.SetAccessibleLabel(i18n.Tr("Volume"))
+    box.Append(scale)
+    const value = sit.NewLabel("100%")
+    value.AddCssClass("videos-volume-value")
+    value.SetXalign(1.0)
+    box.Append(value)
+    const popover = sit.NewPopover()
+    popover.SetChild(box)
+    button.SetPopover(popover)
+    volumeControl { scale = scale value = value }
+}
+
+fn playbackRates() [7]f64 { [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0] }
+
+/// A speed as text, such as "1.25×".
+fn rateLabel(rate f64) String {
+    const hundredThousandths = num.LongOfReal(rate * 100000.0 + 0.5)
+    const whole = hundredThousandths / 100000
+    var rest = hundredThousandths % 100000
+    if rest == 0 return format.I64(whole) + "×"
+    var digits = 5
+    while rest % 10 == 0 {
+        rest = rest / 10
+        digits -= 1
+    }
+    var decimals = format.I64(rest)
+    while text.ByteLen(decimals) < u64.From(digits) else { 0 } { decimals = "0" + decimals }
+    format.I64(whole) + "." + decimals + "×"
+}
+
+fn buildSpeedMenu(button sit.MenuButton) sit.Label {
+    const label = sit.NewLabel(rateLabel(1.0))
+    button.SetChild(label)
+    const menu = sit.NewMenu()
+    const rates = playbackRates()
+    var index = 0
+    while index < 7 {
+        const rate = rates[index]
+        index += 1
+        const item = sit.NewMenuItem(.Some(if rate == 1.0 { i18n.Tr("Normal") } else { rateLabel(rate) }), .None)
+        item.SetActionAndTargetValue(.Some("win.rate"), .Some(gvariant.Double(rate)))
+        menu.AppendItem(item)
+    }
+    button.SetMenuModel(menu)
+    styleMenu(button)
+    label
+}
+
+fn styleMenu(button sit.MenuButton) void {
+    const popover = button.GetPopover() else { return }
+    popover.AddCssClass("singularity-app-menu")
+}
+
+fn newErrorButton() sit.Button {
+    const again = sit.NewButtonWithLabel(i18n.Tr("Open Another Video"))
+    again.AddCssClass("suggested-action")
+    again.AddCssClass("pill")
+    again.SetHalign(.Center)
+    again
+}
+
+/// Builds the pages of the window; the picture of the player goes behind the controls.
+fn newPlayerParts(player GstPlayer, seek SeekBar) playerParts {
+    const overlay = sit.NewOverlay()
+    overlay.AddCssClass("videos-player")
+    const picture = sit.NewPicture()
+    picture.SetHexpand(true)
+    picture.SetVexpand(true)
+    picture.SetContentFit(.Contain)
+    overlay.SetChild(picture)
+    const front = sit.NewBox(.Vertical, 0)
+    front.SetHexpand(true)
+    front.SetVexpand(true)
+    const spacer = sit.NewBox(.Horizontal, 0)
+    spacer.SetVexpand(true)
+    front.Append(spacer)
+    overlay.AddOverlay(front)
+    match player.Paintable() {
+        Some(paintable): picture.SetPaintable(paintable)
+        None: {}
+    }
+    const row = newControlRow(seek)
+    const volume = buildVolumePopover(row.volume)
+    const speedLabel = buildSpeedMenu(row.speed)
+    row.tracks.SetMenuModel(sit.NewMenu())
+    styleMenu(row.tracks)
+    const clamp = sinty.NewClamp(row.box, 720)
+    clamp.SetMarginStart(16)
+    clamp.SetMarginEnd(16)
+    clamp.SetMarginBottom(16)
+    const hinge = sinty.NewHingeSplit()
+    hinge.SetOverlayBottom(true)
+    hinge.SetTop(.Some(overlay.AsWidget()))
+    hinge.SetBottom(.Some(clamp))
+    const stack = sit.NewStack()
+    stack.SetTransitionType(.Crossfade)
+    stack.SetHexpand(true)
+    stack.SetVexpand(true)
+    const failed = sinty.NewStatusPage("video-x-generic", i18n.Tr("Can't Play This Video"), "")
+    const again = newErrorButton()
+    failed.SetChild(.Some(again.AsWidget()))
+    const missing = !player.Paintable().IsSome()
+    const subtitle = if missing { i18n.Tr("Missing video sink. Install gstreamer1.0-gtk4 and restart.") } else { i18n.Tr("Watch movies, shows, and clips") }
+    playerParts {
+        Stack = stack Hinge = hinge Overlay = overlay Picture = picture OverlayBox = front Controls = clamp
+        Elapsed = row.elapsed Remaining = row.remaining Volume = row.volume VolumeScale = volume.scale VolumeValue = volume.value
+        Play = row.play Tracks = row.tracks Speed = row.speed SpeedLabel = speedLabel Fullscreen = row.fullscreen
+        ErrorPage = failed ErrorButton = again Welcome = sinty.NewWelcomePage(videosAppId(), i18n.Tr("Videos"), subtitle)
+    }
+}
+
+/// Puts the button, the bar and the text layer of Live Text over the picture.
+fn placeLiveText(overlay sit.Overlay, session textrecognition.LiveTextSession) void {
+    overlay.AddOverlay(session.View)
+    const toggle = session.Bar.Toggle
+    toggle.AddCssClass("singularity-hover-btn")
+    toggle.SetHalign(.End)
+    toggle.SetValign(.Start)
+    toggle.SetMarginTop(64)
+    toggle.SetMarginEnd(12)
+    toggle.SetVisible(false)
+    overlay.AddOverlay(toggle)
+    session.Bar.Root.SetValign(.Start)
+    session.Bar.Root.SetMarginTop(64)
+    overlay.AddOverlay(session.Bar.Root)
+    overlay.AddCssClass("singularity-hover-on-content")
+}
+
+/// The row that holds a bubble, or nothing when the window has no such row.
+fn bubbleRow(bubble sit.Widget) Option<sit.WidgetRef> {
+    var current = bubble.AsWidget()
+    while true {
+        if current.HasCssClass("singularity-hover-controls") return .Some(current)
+        const parent = current.GetParent() else { return .None }
+        current = parent
+    }
+    .None
+}
+
+/// Tells whether a popover is open anywhere below a widget.
+fn hasOpenPopover(root sit.Widget) bool {
+    var next = root.GetFirstChild()
+    while true {
+        const child = next else { return false }
+        if child.AsPopover().IsSome() && child.GetVisible() { return true }
+        if hasOpenPopover(child) return true
+        next = child.GetNextSibling()
+    }
+    false
+}

@@ -1,0 +1,244 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.collections as collections
+import sinty.i18n as i18n
+import sinty.mediasources as sources
+import sinty.numeric as num
+import sit
+import std.concurrent
+import std.format
+import std.text
+
+/// What a person picked on the home page.
+enum HomeEvent {
+    Play(sources.MediaItem)
+    Browse(sources.MediaItem)
+}
+
+struct homeState {
+    hero Option<sources.MediaItem>
+    recent collections.Vec<sources.MediaItem>
+    library collections.Vec<sources.MediaItem>
+    stop Option<concurrent.CancellationSource>
+    hasContent bool
+}
+
+/// The start page: the video to go on with, those watched last and those of the Videos folder.
+struct VideoHomePage {
+    Root sit.Box
+    Events cells.Signal<HomeEvent>
+    hero sinty.MediaHero
+    recent sinty.MediaShelf
+    library sinty.MediaShelf
+    state cells.Cell<homeState>
+
+    fn Clone(self) VideoHomePage {
+        VideoHomePage {
+            Root = self.Root Events = self.Events.Clone() hero = self.hero recent = self.recent library = self.library
+            state = self.state.Clone()
+        }
+    }
+
+    fn HasContent(self) bool {
+        cells.Read<homeState, bool>(self.state, fn(state homeState) bool { state.hasContent })
+    }
+
+    fn heroItem(self) Option<sources.MediaItem> {
+        cells.Read<homeState, Option<sources.MediaItem>>(self.state, fn(state homeState) Option<sources.MediaItem> {
+            cells.Peek<sources.MediaItem, Option<sources.MediaItem>>(state.hero, .None, fn(item sources.MediaItem) Option<sources.MediaItem> { .Some(item.Clone()) })
+        })
+    }
+
+    fn pickedItem(self, library bool, index u32) Option<sources.MediaItem> {
+        const place = num.IntOfWide(u64.From(index))
+        cells.Read<homeState, Option<sources.MediaItem>>(self.state, fn(state homeState) Option<sources.MediaItem> capture(library, place) {
+            if library {
+                if place >= state.library.Len() return .None
+                return .Some(collections.At<sources.MediaItem>(state.library, place))
+            }
+            if place >= state.recent.Len() return .None
+            .Some(collections.At<sources.MediaItem>(state.recent, place))
+        })
+    }
+
+    /// Fills the page again; loaded runs once it shows the new contents.
+    fn Load(self, recent collections.Vec<sources.MediaItem>, local sources.MediaSource, $loaded fn() void) void {
+        const source = concurrent.NewCancellationSource()
+        const token = source.Token()
+        var fresh Option<concurrent.CancellationSource> = .Some($source)
+        const older = cells.Change<homeState, Option<concurrent.CancellationSource>>(self.state, fn(&state homeState) Option<concurrent.CancellationSource> capture(&fresh) {
+            const kept = replace fresh with .None
+            replace state.stop with $kept
+        })
+        match older {
+            Some(running): running.Cancel()
+            None: {}
+        }
+        const page = self.Clone()
+        const watched = collections.CloneVec(recent)
+        const asked = token.Clone()
+        local.Browse("", "", token, fn(answer Result<sources.MediaPage, sources.MediaProblem>) void capture($page, $watched, $asked, $loaded) {
+            if asked.IsRequested() return
+            const files = match answer {
+                Ok(found): collections.CloneVec(found.Items)
+                Err(_): collections.NewVec<sources.MediaItem>()
+            }
+            page.fill(watched, files)
+            loaded()
+        })
+    }
+
+    fn fill(self, recent collections.Vec<sources.MediaItem>, files collections.Vec<sources.MediaItem>) void {
+        self.recent.Clear()
+        self.library.Clear()
+        var heroIndex = -1
+        recent.Each(fn(index i32, item sources.MediaItem) void capture(&heroIndex) {
+            if heroIndex < 0 && item.GetExtra("progress").IsSome() { heroIndex = index }
+        })
+        if heroIndex < 0 && recent.Len() > 0 { heroIndex = 0 }
+        var watched = collections.NewVec<sources.MediaItem>()
+        const shelf = self.recent
+        recent.Each(fn(index i32, item sources.MediaItem) void capture(&watched, heroIndex, shelf) {
+            if index == heroIndex return
+            watched.Push(item.Clone())
+            showArt(shelf.AppendTile("video-x-generic", item.Title, item.Subtitle, .Some(item.Key())), item)
+        })
+        const shelfOwn = self.library
+        files.Each(fn(index i32, item sources.MediaItem) void capture(shelfOwn) {
+            discard index
+            const icon = if isFolder(item) { "folder-videos" } else { "video-x-generic" }
+            showArt(shelfOwn.AppendTile(icon, item.Title, item.Subtitle, .Some(item.Key())), item)
+        })
+        var hero Option<sources.MediaItem> = .None
+        if heroIndex >= 0 { hero = .Some(collections.At<sources.MediaItem>(recent, heroIndex)) }
+        if heroIndex < 0 {
+            files.Each(fn(index i32, item sources.MediaItem) void capture(&hero) {
+                discard index
+                if !hero.IsSome() && item.Playable { hero = .Some(item.Clone()) }
+            })
+        }
+        const hasHero = hero.IsSome()
+        self.hero.Box.SetVisible(hasHero)
+        cells.Look<sources.MediaItem>(hero, fn(item sources.MediaItem) void capture(self) { self.showHero(item) })
+        self.recent.Box.SetVisible(watched.Len() > 0)
+        self.library.Box.SetVisible(files.Len() > 0)
+        const content = hasHero || files.Len() > 0
+        const kept = collections.CloneVec(files)
+        self.state.Edit(fn(&state homeState) void capture($hero, $watched, $kept, content) {
+            state.hero = hero
+            state.recent = watched
+            state.library = kept
+            state.hasContent = content
+        })
+    }
+
+    fn showHero(self, item sources.MediaItem) void {
+        const resume = item.GetExtra("progress").IsSome()
+        self.hero.SetEyebrow(if resume { i18n.Tr("Continue Watching") } else { i18n.Tr("Your Videos") })
+        self.hero.SetPrimaryLabel(if resume { i18n.Tr("Resume") } else { i18n.Tr("Play") })
+        self.hero.SetTitle(item.Title)
+        self.hero.SetSubtitle(if resume { timeLeft(item) } else { text.Copy(item.Subtitle) })
+        self.hero.Art.SetPaintable(.None)
+        showArt(self.hero.Art, item)
+    }
+
+    fn FocusStart(self) void {
+        if self.hero.Box.GetVisible() { self.hero.FocusPrimary() }
+    }
+}
+
+fn isFolder(item sources.MediaItem) bool {
+    match item.Kind {
+        Folder: true
+        _: false
+    }
+}
+
+/// How much of a video was watched, 0 to 1, or -1 when it was not begun.
+fn progressOf(item sources.MediaItem) f64 {
+    const saved = item.GetExtra("progress") else { return -1.0 }
+    num.ParseReal(saved) else { 0.0 }
+}
+
+fn timeLeft(item sources.MediaItem) String {
+    const left = num.LongOfReal(sinty.FloatOf(item.DurationMs) * (1.0 - num.Max(0.0, progressOf(item))))
+    if item.DurationMs <= 0 || left <= 0 return text.Copy(item.Subtitle)
+    const minutes = num.IntOf((left + 59999) / 60000)
+    if minutes < 60 return i18n.Fill1(i18n.TrN("%d minute left", "%d minutes left", minutes), format.I32(minutes))
+    i18n.Fill2(i18n.Tr("%d h %d min left"), format.I32(minutes / 60), format.I32(minutes % 60))
+}
+
+fn showArt(art sinty.MediaArt, item sources.MediaItem) void {
+    art.SetProgress(progressOf(item))
+    loadPicture(item, fn(texture sit.Texture) void capture(art) { art.SetPaintable(.Some(texture.AsPaintable())) })
+}
+
+/// Loads the picture of an item: its cover on the web, or a frame of its file.
+fn loadPicture(item sources.MediaItem, $ready fn(sit.Texture) void) void {
+    if item.ImageUrl != "" {
+        SharedThumbnails().LoadUrl(item.ImageUrl, $ready)
+        return
+    }
+    const path = item.GetExtra("thumbnail-file") else { return }
+    SharedThumbnails().LoadVideoFrame(path, item.Extra("modified"), $ready)
+}
+
+fn NewVideoHomePage() VideoHomePage {
+    const root = sit.NewBox(.Vertical, 0)
+    root.AddCssClass("videos-home")
+    const scroll = sit.NewScrolledWindow()
+    scroll.SetPolicy(.Never, .Automatic)
+    scroll.SetVexpand(true)
+    const column = sit.NewBox(.Vertical, 28)
+    column.SetMarginTop(16)
+    column.SetMarginBottom(24)
+    column.SetMarginStart(24)
+    column.SetMarginEnd(24)
+    const heading = sit.NewLabel(i18n.Tr("Home"))
+    heading.SetXalign(0.0)
+    heading.AddCssClass("title-2")
+    column.Append(heading)
+    const hero = sinty.NewMediaHero("folder-videos", 320, 180)
+    hero.SetEyebrow(i18n.Tr("Continue Watching"))
+    hero.Box.SetVisible(false)
+    column.Append(hero.Box)
+    const recent = sinty.NewMediaShelf(i18n.Tr("Recently Watched"), 224, false)
+    recent.SetTileHeight(126)
+    recent.Box.SetVisible(false)
+    column.Append(recent.Box)
+    const library = sinty.NewMediaShelf(i18n.Tr("Your Videos"), 224, false)
+    library.SetTileHeight(126)
+    library.Box.SetVisible(false)
+    column.Append(library.Box)
+    scroll.SetChild(column)
+    root.Append(scroll)
+    const page = VideoHomePage {
+        Root = root Events = cells.NewSignal<HomeEvent>() hero = hero recent = recent library = library
+        state = cells.NewCell<homeState>(homeState {
+            hero = .None recent = collections.NewVec<sources.MediaItem>() library = collections.NewVec<sources.MediaItem>()
+            stop = .None hasContent = false
+        })
+    }
+    const resumed = page.Clone()
+    hero.OnPrimaryClicked(fn() void capture($resumed) {
+        const item = resumed.heroItem() else { return }
+        resumed.Events.Emit(.Play($item))
+    })
+    const again = page.Clone()
+    recent.OnItemActivated(fn(index u32) void capture($again) {
+        const item = again.pickedItem(false, index) else { return }
+        again.Events.Emit(.Play($item))
+    })
+    const owned = page.Clone()
+    library.OnItemActivated(fn(index u32) void capture($owned) {
+        const item = owned.pickedItem(true, index) else { return }
+        if item.Browsable {
+            owned.Events.Emit(.Browse($item))
+            return
+        }
+        owned.Events.Emit(.Play($item))
+    })
+    page
+}

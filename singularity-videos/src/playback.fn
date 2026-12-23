@@ -1,0 +1,518 @@
+package main
+
+import gvariant
+import sinty
+import sinty.cells
+import sinty.i18n as i18n
+import sinty.mediasources as sources
+import sinty.numeric as num
+import sinty.textrecognition as textrecognition
+import sit
+import sit.gio as gio
+import std.format
+import std.text
+import texts
+
+fn skipLength() i64 { 10000000000 }
+
+fn hideDelay() u32 { 2500 }
+
+fn second() i64 { 1000000000 }
+
+methods PlayerWindow {
+    fn togglePlay(self) void {
+        if self.Playing() {
+            self.Player.Pause()
+            self.setPlaying(false)
+        } else {
+            const duration = self.Player.Duration()
+            if duration > 0 && self.Player.Position() >= duration - 500000000 { self.Player.SeekTime(0) }
+            self.Player.Play()
+            self.setPlaying(true)
+        }
+        self.reportTogether()
+        self.updatePlayIcon()
+        self.poke()
+        self.savePosition()
+        self.mpris.Update()
+        self.syncLiveText()
+    }
+
+    fn stopPlayback(self) void {
+        self.Player.Pause()
+        self.Player.SeekTo(0.0)
+        self.setPlaying(false)
+        self.reportTogether()
+        self.updatePlayIcon()
+        self.updatePosition()
+        self.poke()
+        self.mpris.Update()
+    }
+
+    fn toggleMute(self) void {
+        self.Player.SetMuted(!self.Player.Muted())
+        self.syncVolume()
+    }
+
+    fn skip(self, offset i64) void {
+        self.Player.Skip(offset)
+        self.updatePosition()
+        self.reportTogether()
+    }
+
+    fn showRate(self, rate f64) void {
+        self.setCommandState("rate", gvariant.Double(rate))
+        self.parts.SpeedLabel.SetLabel(rateLabel(rate))
+    }
+
+    fn setRate(self, rate f64) void {
+        self.Player.SetRate(rate)
+        self.showRate(self.Player.Rate())
+        self.reportTogether()
+    }
+
+    fn SetVolume(self, volume f64) void {
+        const level = num.Clamp(volume, 0.0, 1.0)
+        self.Player.SetVolume(level)
+        if level > 0.0 && self.Player.Muted() { self.Player.SetMuted(false) }
+        self.syncVolume()
+    }
+
+    fn SetMuted(self, muted bool) void {
+        if self.Player.Muted() != muted { self.App.RunCommand("mute") }
+    }
+
+    /// Picks an audio or subtitle track, as the menu of the tracks does.
+    fn chooseTrack(self, name String, index i32) void {
+        const command = self.App.Command(name) else { return }
+        command.Activate(.Some(gvariant.Int32(index)))
+    }
+
+    fn syncVolume(self) void {
+        const level = self.Player.Volume()
+        const muted = self.Player.Muted()
+        const percent = num.RoundInt(level * 100.0)
+        self.state.Edit(fn(&state windowState) void { state.syncingVolume = true })
+        self.parts.VolumeScale.SetValue(f64.From(percent))
+        self.state.Edit(fn(&state windowState) void { state.syncingVolume = false })
+        self.parts.VolumeValue.SetLabel(format.I32(percent) + "%")
+        self.setCommandState("mute", gvariant.Bool(muted))
+        self.parts.Volume.SetIconName(volumeIcon(level, muted))
+        self.parts.Volume.SetTooltipText(if muted { i18n.Tr("Volume (Muted)") } else { i18n.Tr("Volume") })
+    }
+
+    fn updatePlayIcon(self) void {
+        const playing = self.Playing()
+        self.parts.Play.SetIconName(if playing { "media-playback-pause-symbolic" } else { "media-playback-start-symbolic" })
+        self.parts.Play.SetTooltipText(if playing { i18n.Tr("Pause") } else { i18n.Tr("Play") })
+    }
+
+    fn updatePosition(self) void {
+        const duration = self.Player.Duration()
+        const position = if self.Playing() { self.Player.Position() } else { self.Player.FrameTime() }
+        self.seek.SetDuration(duration)
+        if !self.seek.Dragging() {
+            self.seek.SetFraction(if duration > 0 { num.Clamp(sinty.FloatOf(position) / sinty.FloatOf(duration), 0.0, 1.0) } else { 0.0 })
+            self.parts.Elapsed.SetLabel(FormatPlayTime(position))
+        }
+        self.seek.SetBuffered(self.Player.BufferedFraction())
+        const remaining = cells.Read<windowState, bool>(self.state, fn(state windowState) bool { state.showRemaining })
+        self.parts.Remaining.SetLabel(if remaining && duration > 0 { "-" + FormatPlayTime(duration - position) } else { FormatPlayTime(duration) })
+    }
+
+    fn rebuildTracks(self) void {
+        const subtitles = self.Player.SubtitleTracks()
+        const audio = self.Player.AudioTracks()
+        const signature = texts.Join(subtitles, "\n") + "\t" + texts.Join(audio, "\n")
+        const changed = cells.Change<windowState, bool>(self.state, fn(&state windowState) bool capture(signature) {
+            if text.Equal(state.tracks, signature) return false
+            state.tracks = text.Copy(signature)
+            true
+        })
+        if changed {
+            const menu = sit.NewMenu()
+            if subtitles.Len() > 0 {
+                const section = sit.NewMenu()
+                section.AppendItem(trackItem(i18n.Tr("Off"), "win.subtitle", -1))
+                appendTracks(section, subtitles, "win.subtitle")
+                menu.AppendSection(.Some(i18n.Tr("Subtitles")), section)
+            }
+            if audio.Len() > 1 {
+                const section = sit.NewMenu()
+                appendTracks(section, audio, "win.audio-track")
+                menu.AppendSection(.Some(i18n.Tr("Audio")), section)
+            }
+            self.parts.Tracks.SetMenuModel(menu)
+            styleMenu(self.parts.Tracks)
+            self.parts.Tracks.SetVisible(subtitles.Len() > 0 || audio.Len() > 1)
+        }
+        self.setCommandState("subtitle", gvariant.Int32(self.Player.CurrentSubtitle()))
+        self.setCommandState("audio-track", gvariant.Int32(self.Player.CurrentAudio()))
+    }
+
+    fn onScrub(self, request SeekRequest) void {
+        const duration = self.Player.Duration()
+        if duration <= 0 return
+        const target = num.LongOfReal(request.Fraction * sinty.FloatOf(duration))
+        self.parts.Elapsed.SetLabel(FormatPlayTime(target))
+        const now = gio.GetMonotonicTime()
+        const final = request.Final
+        const due = cells.Change<windowState, bool>(self.state, fn(&state windowState) bool capture(now, final) {
+            if !final && now - state.lastScrub < 60000 return false
+            state.lastScrub = now
+            true
+        })
+        if !due return
+        self.Player.SeekTimeFast(target, !final)
+        if !final return
+        self.mpris.Seeked(target)
+        self.updatePosition()
+        self.reportTogether()
+    }
+
+    fn onPlayer(self, event PlayerEvent) void {
+        match event {
+            Failed(message): self.playerFailed(message)
+            TracksChanged: self.tracksReady()
+            Finished: {
+                self.record(0, self.Player.Duration())
+                self.setPlaying(false)
+                self.reportTogether()
+                self.updatePlayIcon()
+                self.poke()
+                self.mpris.Update()
+            }
+        }
+    }
+
+    fn tracksReady(self) void {
+        const wanted = cells.Change<windowState, Option<trackChoice>>(self.state, fn(&state windowState) Option<trackChoice> {
+            replace state.wantedTracks with .None
+        })
+        match wanted {
+            Some(choice): {
+                self.Player.SetCurrentAudio(choice.audio)
+                self.Player.SetCurrentSubtitle(choice.subtitle)
+            }
+            None: {}
+        }
+        self.rebuildTracks()
+    }
+
+    fn playerFailed(self, message String) void {
+        sit.Warning("videos", "GstPlayer error: " + message)
+        if self.uri() == "" || !self.OnPlayer() { return }
+        self.Player.Pause()
+        self.setPlaying(false)
+        self.updatePlayIcon()
+        self.parts.ErrorPage.SetDescription(message)
+        self.parts.Stack.SetVisibleChildName("error")
+        self.mpris.Update()
+    }
+
+    fn record(self, position i64, duration i64) void {
+        const history = NewVideoHistory()
+        const uri = self.uri()
+        const item = self.streamItem() else {
+            history.Record(uri, position, duration)
+            return
+        }
+        history.RecordItem(HistoryEntry {
+            Uri = uri Position = position Duration = duration Played = 0 SourceId = text.Copy(item.SourceId) ItemId = text.Copy(item.Id)
+            StoredTitle = text.Copy(item.Title) ImageUrl = text.Copy(item.ImageUrl)
+        })
+    }
+
+    fn savePosition(self) void {
+        if self.uri() == "" || !self.OnPlayer() { return }
+        const position = self.Player.Position()
+        const duration = self.Player.Duration()
+        const ended = duration > 0 && position >= duration - 15 * second()
+        self.record(if ended { 0 } else { position }, duration)
+    }
+
+    /// Goes on from a time as soon as the stream knows its length.
+    fn resume(self, position i64) void {
+        self.dropTimer(fn(&state windowState) u32 {
+            const running = state.resumeTimer
+            state.resumeTimer = 0
+            running
+        })
+        const window = self.Clone()
+        const attempts = cells.NewCell<i32>(0)
+        const timer = sit.AddTimeout(sit.PriorityDefault(), 100, fn() bool capture($window, $attempts, position) {
+            const ready = window.Player.Duration() > 0
+            const tried = cells.Change<i32, i32>(attempts, fn(&count i32) i32 {
+                count += 1
+                count
+            })
+            if !ready && tried <= 50 return true
+            window.state.Edit(fn(&state windowState) void { state.resumeTimer = 0 })
+            if ready {
+                window.Player.SeekTime(position)
+                window.updatePosition()
+                window.mpris.Seeked(position)
+            }
+            false
+        })
+        self.state.Edit(fn(&state windowState) void capture(timer) { state.resumeTimer = timer })
+    }
+
+    /// Opens a file, a web address, a moment link or a stored video of a source.
+    fn OpenUri(self, uri String) void {
+        if text.StartsWith(uri, "sinty-videos://") {
+            const moment = momentOf(uri) else {
+                sit.Warning("videos", "Videos: bad moment link " + uri)
+                return
+            }
+            if moment.uri != "" {
+                self.playStream(PlayOrder { Uri = text.Copy(moment.uri) Headers = texts.NewList() Item = .None Start = moment.seconds * second() })
+            }
+            return
+        }
+        if text.StartsWith(uri, "videos-source:") {
+            if !self.Library.OpenHistoryKey(uri) { self.OpenFileDialog() }
+            return
+        }
+        self.playStream(PlayOrder { Uri = text.Copy(uri) Headers = texts.NewList() Item = .None Start = -1 })
+    }
+
+    fn playStream(self, order PlayOrder) void {
+        if self.uri() != "" { self.savePosition() }
+        if self.onEmbed() { self.Library.LeaveEmbed() }
+        const remote = cells.Peek<sources.MediaItem, Option<sources.MediaItem>>(order.Item, .None, fn(item sources.MediaItem) Option<sources.MediaItem> {
+            if item.SourceId == LocalSourceId() return .None
+            .Some(item.Clone())
+        })
+        const key = cells.Peek<sources.MediaItem, String>(remote, order.Uri, fn(item sources.MediaItem) String { RemoteKey(item.SourceId, item.Id) })
+        const stream = text.Copy(order.Uri)
+        self.state.Edit(fn(&state windowState) void capture($remote, key, $stream) {
+            state.streamItem = remote
+            state.streamUri = stream
+            state.uri = text.Copy(key)
+            state.tracks = ""
+        })
+        self.Player.SetHttpHeaders(order.Headers)
+        self.Player.Open(order.Uri)
+        self.parts.Tracks.SetVisible(false)
+        self.showRate(1.0)
+        self.seek.SetFraction(0.0)
+        self.seek.SetBuffered(-1.0)
+        var position i64 = 0
+        var duration i64 = 0
+        match NewVideoHistory().Find(key) {
+            Some(entry): {
+                if entry.Resumable() { position = entry.Position }
+                duration = entry.Duration
+            }
+            None: {}
+        }
+        if order.Start >= 0 {
+            self.resume(order.Start)
+        } else {
+            if position > 0 { self.resume(position) }
+        }
+        self.record(position, duration)
+        self.setPlaying(true)
+        self.updatePlayIcon()
+        self.parts.Stack.SetVisibleChildName("player")
+        self.poke()
+    }
+
+    /// Places the text layer of Live Text over the picture inside its frame.
+    fn placeText(self) void {
+        const width = f64.From(self.frameWidth())
+        const height = f64.From(self.frameHeight())
+        if width <= 0.0 || height <= 0.0 return
+        const picture = self.parts.Picture
+        self.live.With(fn(live Option<textrecognition.LiveTextSession>) void capture(picture, width, height) {
+            cells.Look<textrecognition.LiveTextSession>(live, fn(session textrecognition.LiveTextSession) void capture(picture, width, height) {
+                const bounds = picture.ComputeBounds(session.View) else { return }
+                const scale = num.Min(bounds.Width / width, bounds.Height / height)
+                session.SetGeometry(bounds.X + (bounds.Width - width * scale) / 2.0, bounds.Y + (bounds.Height - height * scale) / 2.0, scale)
+            })
+        })
+    }
+
+    fn frameWidth(self) i32 {
+        const paintable = self.Player.Paintable() else { return 0 }
+        paintable.GetIntrinsicWidth()
+    }
+
+    fn frameHeight(self) i32 {
+        const paintable = self.Player.Paintable() else { return 0 }
+        paintable.GetIntrinsicHeight()
+    }
+
+    /// Offers the text of the frame on screen while the video is paused.
+    fn syncLiveText(self) void {
+        const playing = self.Playing()
+        const texture Option<sit.Texture> = if playing { .None } else { self.Player.FrameTexture() }
+        if !playing && !texture.IsSome() { return }
+        self.live.With(fn(live Option<textrecognition.LiveTextSession>) void capture(playing, texture) {
+            cells.Look<textrecognition.LiveTextSession>(live, fn(session textrecognition.LiveTextSession) void capture(playing, texture) {
+                if playing { session.SetActive(false) }
+                session.SetTexture(texture)
+                session.Bar.Toggle.SetVisible(!playing)
+            })
+        })
+        if !playing { self.placeText() }
+    }
+
+    fn poke(self) void {
+        self.setChromeVisible(true)
+        self.scheduleHide()
+    }
+
+    fn cancelHide(self) void {
+        self.dropTimer(fn(&state windowState) u32 {
+            const running = state.hideTimer
+            state.hideTimer = 0
+            running
+        })
+    }
+
+    fn scheduleHide(self) void {
+        self.cancelHide()
+        if !self.Playing() || !self.OnPlayer() { return }
+        const window = self.Clone()
+        const timer = sit.AddTimeout(sit.PriorityDefault(), hideDelay(), fn() bool capture($window) {
+            window.state.Edit(fn(&state windowState) void { state.hideTimer = 0 })
+            if window.canHide() { window.setChromeVisible(false) }
+            false
+        })
+        self.state.Edit(fn(&state windowState) void capture(timer) { state.hideTimer = timer })
+    }
+
+    fn canHide(self) bool {
+        if !self.OnPlayer() || !self.Playing() || self.seek.Dragging() || self.parts.Hinge.Tabletop() { return false }
+        if cells.Read<windowState, bool>(self.state, fn(state windowState) bool { state.pointerOnControls }) return false
+        !hasOpenPopover(self.App.Window)
+    }
+
+    fn setChromeVisible(self, visible bool) void {
+        const changed = cells.Change<windowState, bool>(self.state, fn(&state windowState) bool capture(visible) {
+            if state.chromeVisible == visible return false
+            state.chromeVisible = visible
+            true
+        })
+        if !changed return
+        self.parts.Controls.SetCanTarget(visible)
+        match self.bubbles.Row {
+            Some(row): row.SetCanTarget(visible)
+            None: {}
+        }
+        self.App.Window.SetCursorFromName(if visible { "" } else { "none" })
+        const older = cells.Change<windowState, Option<sinty.Animation>>(self.state, fn(&state windowState) Option<sinty.Animation> {
+            replace state.fade with .None
+        })
+        match older {
+            Some(running): running.Reset()
+            None: {}
+        }
+        const target = if visible { 1.0 } else { 0.0 }
+        if !sinty.AnimationsEnabled() || !self.parts.Controls.GetMapped() {
+            self.applyChromeOpacity(target)
+            return
+        }
+        const fade = sinty.NewTimedAnimation(self.parts.Controls.GetOpacity(), target, if visible { 160 } else { 320 }, .EaseOutCubic)
+        fade.Drive(self.parts.Controls)
+        const moving = self.Clone()
+        fade.OnValue(fn(value f64) void capture($moving) { moving.applyChromeOpacity(value) })
+        const done = self.Clone()
+        fade.OnDone(fn() void capture($done, target) { done.applyChromeOpacity(target) })
+        fade.Play()
+        self.state.Edit(fn(&state windowState) void capture($fade) { state.fade = .Some(fade) })
+    }
+
+    fn applyChromeOpacity(self, opacity f64) void {
+        self.parts.Controls.SetOpacity(opacity)
+        match self.bubbles.Row {
+            Some(row): row.SetOpacity(opacity)
+            None: {}
+        }
+    }
+
+    /// Gives the window the shape of the video, inside nine tenths of the screen.
+    fn autoResize(self) void {
+        if !self.Playing() return
+        var width = f64.From(self.frameWidth())
+        var height = f64.From(self.frameHeight())
+        if width <= 0.0 || height <= 0.0 return
+        var widest = 1920.0
+        var tallest = 1080.0
+        match self.monitor() {
+            Some(monitor): {
+                const area = monitor.GetGeometry()
+                widest = f64.From(area.Width) * 0.9
+                tallest = f64.From(area.Height) * 0.9
+            }
+            None: {}
+        }
+        const scale = num.Min(widest / width, tallest / height)
+        if scale < 1.0 {
+            width *= scale
+            height *= scale
+        }
+        const window = self.App.Window
+        if num.Abs(f64.From(window.GetWidth()) - width) > 10.0 || num.Abs(f64.From(window.GetHeight()) - height) > 10.0 {
+            window.SetDefaultSize(num.Int(width), num.Int(height))
+        }
+    }
+
+    fn monitor(self) Option<sit.Monitor> {
+        const display = sit.DisplayGetDefault() else { return .None }
+        const native = self.App.Window.GetNative() else { return .None }
+        const surface = native.GetSurface() else {
+            var monitors = display.GetMonitors()
+            return monitors.PopFront()
+        }
+        display.GetMonitorAtSurface(surface)
+    }
+}
+
+fn volumeIcon(level f64, muted bool) String {
+    if muted || level <= 0.0 return "audio-volume-muted-symbolic"
+    if level < 0.34 return "audio-volume-low-symbolic"
+    if level < 0.67 return "audio-volume-medium-symbolic"
+    "audio-volume-high-symbolic"
+}
+
+fn trackItem(label String, command String, index i32) sit.MenuItem {
+    const item = sit.NewMenuItem(.Some(text.Copy(label)), .None)
+    item.SetActionAndTargetValue(.Some(text.Copy(command)), .Some(gvariant.Int32(index)))
+    item
+}
+
+fn appendTracks(section sit.Menu, names texts.List, command String) void {
+    var index = 0
+    while index < names.Len() {
+        section.AppendItem(trackItem(names.At(index), command, index))
+        index += 1
+    }
+}
+
+struct momentLink {
+    uri String
+    seconds i64
+}
+
+/// The video and the time of a "sinty-videos://moment" link.
+fn momentOf(link String) Option<momentLink> {
+    const mark = texts.IndexOf(link, "?")
+    if mark < 0 return .Some(momentLink { uri = "" seconds = 0 })
+    const pairs = texts.Split(texts.Slice(link, mark + 1, text.ByteLen(link)), 38)
+    var moment = momentLink { uri = "" seconds = 0 }
+    var index = 0
+    while index < pairs.Len() {
+        const pair = pairs.At(index)
+        index += 1
+        const equals = texts.IndexOf(pair, "=")
+        if equals < 0 return .None
+        const value = gio.UriUnescape(texts.Slice(pair, equals + 1, text.ByteLen(pair)), "", false) else { return .None }
+        const name = texts.Slice(pair, 0, equals)
+        if name == "uri" { moment.uri = value }
+        if name == "t" { moment.seconds = sinty.TryParseInt64(value) else { 0 } }
+    }
+    .Some(moment)
+}

@@ -1,0 +1,293 @@
+package trim
+
+import sinty
+import keyfile
+import sinty.i18n as i18n
+import sinty.media as media
+import sinty.numeric as num
+import sit
+import sit.gio as gio
+import std.text
+import texts
+
+/// The container and codecs of an exported file.
+enum ExportFormat {
+    Mp4
+    Webm
+}
+
+methods ExportFormat {
+    fn IsWebm(self) bool {
+        match self {
+            Webm: true
+            Mp4: false
+        }
+    }
+
+    fn Extension(self) String {
+        if self.IsWebm() return "webm"
+        "mp4"
+    }
+
+    fn Label(self) String {
+        if self.IsWebm() return i18n.Tr("WebM")
+        i18n.Tr("MP4")
+    }
+
+    fn Codecs(self) String {
+        if self.IsWebm() return i18n.Tr("VP9 video and Opus audio")
+        i18n.Tr("H.264 video and AAC audio")
+    }
+
+    fn MimeType(self) String {
+        if self.IsWebm() return "video/webm"
+        "video/mp4"
+    }
+}
+
+fn ParseExportFormat(name String) Option<ExportFormat> {
+    const lower = texts.Lower(name)
+    if lower == "mp4" return .Some(.Mp4)
+    if lower == "webm" return .Some(.Webm)
+    .None
+}
+
+enum ExportQuality {
+    High
+    Medium
+    Small
+}
+
+methods ExportQuality {
+    /// Its place in the list: 0 high, 1 medium, 2 small.
+    fn Index(self) i32 {
+        match self {
+            High: 0
+            Medium: 1
+            Small: 2
+        }
+    }
+}
+
+fn ParseExportQuality(name String) Option<ExportQuality> {
+    const lower = texts.Lower(name)
+    if lower == "high" return .Some(.High)
+    if lower == "medium" return .Some(.Medium)
+    if lower == "small" return .Some(.Small)
+    .None
+}
+
+/// The limits and rates of a quality.
+struct ExportPreset {
+    Quality ExportQuality
+
+    fn Label(self) String {
+        match self.Quality {
+            High: i18n.Tr("High")
+            Small: i18n.Tr("Small")
+            Medium: i18n.Tr("Medium")
+        }
+    }
+
+    fn Summary(self) String {
+        match self.Quality {
+            High: i18n.Tr("Up to 1080p for large screens")
+            Small: i18n.Tr("Up to 480p, quick to share")
+            Medium: i18n.Tr("Up to 720p for the web")
+        }
+    }
+
+    fn choose(self, high i32, medium i32, small i32) i32 {
+        match self.Quality {
+            High: high
+            Small: small
+            Medium: medium
+        }
+    }
+
+    fn MaxLongSide(self) i32 { self.choose(1920, 1280, 854) }
+
+    fn MaxShortSide(self) i32 { self.choose(1080, 720, 480) }
+
+    fn BitsPerPixel(self) f64 {
+        match self.Quality {
+            High: 0.13
+            Small: 0.08
+            Medium: 0.10
+        }
+    }
+
+    fn AudioKbps(self) i32 { self.choose(192, 128, 96) }
+
+    fn VideoKbps(self, format ExportFormat, width i32, height i32) i32 {
+        var rate = f64.From(width) * f64.From(height) * 30.0 * self.BitsPerPixel() / 1000.0
+        if format.IsWebm() { rate = rate * 0.7 }
+        num.MaxInt(200, num.RoundInt(rate))
+    }
+
+    fn EstimatedBytes(self, format ExportFormat, width i32, height i32, duration i64) i64 {
+        const seconds = sinty.FloatOf(duration) / sinty.FloatOf(SecondNs())
+        const audio = self.audioFor(format)
+        const bits = f64.From(self.VideoKbps(format, width, height) + audio) * 1000.0 * seconds
+        whole64(bits / 8.0)
+    }
+
+    fn audioFor(self, format ExportFormat) i32 {
+        if format.IsWebm() return num.MinInt(self.AudioKbps(), 128)
+        self.AudioKbps()
+    }
+
+    fn Vp9CpuUsed(self) i32 { self.choose(2, 4, 6) }
+}
+
+fn NewExportPreset(quality ExportQuality) ExportPreset {
+    ExportPreset { Quality = quality }
+}
+
+/// The names of the elements that write a format; an empty name is a missing element.
+struct EncoderSet {
+    Video String
+    Audio String
+    Muxer String
+    Parser String
+
+    fn Complete(self) bool {
+        text.ByteLen(self.Video) > 0 && text.ByteLen(self.Audio) > 0 && text.ByteLen(self.Muxer) > 0
+    }
+
+    fn Clone(self) EncoderSet {
+        EncoderSet { Video = text.Copy(self.Video) Audio = text.Copy(self.Audio) Muxer = text.Copy(self.Muxer) Parser = text.Copy(self.Parser) }
+    }
+}
+
+/// The name of the file that chooses the backend and the encoders.
+fn ExportConfigFileName() String { "videos-export.conf" }
+
+/// The choices of the export configuration file and the environment.
+struct ExportConfig {
+    file keyfile.KeyFile
+
+    /// The export backend to use: pipeline, ges or auto.
+    fn Backend(self) String {
+        const asked = gio.GetenvValue("SINGULARITY_VIDEOS_EXPORT_BACKEND") else { "" }
+        if text.ByteLen(asked) > 0 return asked
+        const configured = self.value("Export", "backend") else { "auto" }
+        configured
+    }
+
+    /// The element names to try for a role, in order.
+    fn Candidates(self, key String, defaults [String]) texts.List {
+        var names = texts.NewList()
+        const value = self.value("Encoders", key) else { "" }
+        const parts = texts.Split(value, 59)
+        var at = 0
+        while at < parts.Len() {
+            const name = texts.Trim(parts.At(at))
+            if text.ByteLen(name) > 0 { names.Append($name) }
+            at += 1
+        }
+        if names.Len() > 0 return names
+        for name in defaults { names.Append(name + "") }
+        names
+    }
+
+    fn value(self, group String, key String) Option<String> {
+        match self.file.String(group, key) {
+            Ok(found): .Some(text.Copy(found))
+            Err(_): .None
+        }
+    }
+}
+
+/// Reads the first export configuration there is: the one the environment names, the user's, the system's.
+fn LoadExportConfig() ExportConfig {
+    var paths = texts.NewList()
+    const custom = gio.GetenvValue("SINGULARITY_VIDEOS_EXPORT_CONF") else { "" }
+    if text.ByteLen(custom) > 0 { paths.Append($custom) }
+    paths.Append(gio.BuildFilename3(gio.XdgUserConfigDir(), "singularity", ExportConfigFileName()))
+    gio.XdgSystemConfigDirs().Each(fn(index i32, folder String) void capture(&paths) {
+        discard index
+        paths.Append(gio.BuildFilename3(folder, "singularity", ExportConfigFileName()))
+    })
+    var at = 0
+    while at < paths.Len() {
+        const path = paths.At(at)
+        at += 1
+        if !gio.FileTest(path, gio.FileTestIsRegular()) { continue }
+        match keyfile.Open(path, keyfile.NoFlags()) {
+            Ok(file): { return ExportConfig { file = $file } }
+            Err(problem): { sit.Warning("singularity-videos", "videos: cannot read " + path + ": " + problem.Message) }
+        }
+    }
+    ExportConfig { file = keyfile.New() }
+}
+
+fn firstAvailable(names texts.List) String {
+    var at = 0
+    while at < names.Len() {
+        const name = names.At(at)
+        if media.HasElement(name) return name
+        at += 1
+    }
+    ""
+}
+
+/// The installed elements that write a format.
+fn ResolveEncoders(format ExportFormat) EncoderSet {
+    const config = LoadExportConfig()
+    if format.IsWebm() {
+        return EncoderSet {
+            Video = firstAvailable(config.Candidates("vp9", ["vp9enc"]))
+            Audio = firstAvailable(config.Candidates("opus", ["opusenc"]))
+            Muxer = firstAvailable(config.Candidates("webm-muxer", ["webmmux"]))
+            Parser = ""
+        }
+    }
+    EncoderSet {
+        Video = firstAvailable(config.Candidates("h264", ["x264enc", "openh264enc"]))
+        Audio = firstAvailable(config.Candidates("aac", ["fdkaacenc", "voaacenc", "avenc_aac"]))
+        Muxer = firstAvailable(config.Candidates("mp4-muxer", ["mp4mux", "qtmux"]))
+        Parser = if media.HasElement("h264parse") { "h264parse" } else { "" }
+    }
+}
+
+fn EncodersAvailable(format ExportFormat) bool {
+    ResolveEncoders(format).Complete()
+}
+
+fn configureVideo(encoder media.Element, name String, format ExportFormat, preset ExportPreset, width i32, height i32, rate i32) void {
+    const kbps = preset.VideoKbps(format, width, height)
+    const gop = i64.From(num.MaxInt(1, rate * 2))
+    if name == "x264enc" {
+        discard encoder.SetWhole("bitrate", i64.From(kbps))
+        discard encoder.Set("speed-preset", if preset.Quality.Index() == 0 { "medium" } else { "faster" })
+        discard encoder.SetWhole("key-int-max", gop)
+        return
+    }
+    if name == "openh264enc" {
+        discard encoder.SetWhole("bitrate", i64.From(kbps) * 1000)
+        discard encoder.SetWhole("gop-size", gop)
+        discard encoder.Set("rate-control", "bitrate")
+        return
+    }
+    if name == "vp9enc" {
+        discard encoder.SetWhole("target-bitrate", i64.From(kbps) * 1000)
+        discard encoder.Set("end-usage", "vbr")
+        discard encoder.Set("deadline", "1")
+        discard encoder.SetWhole("cpu-used", i64.From(preset.Vp9CpuUsed()))
+        discard encoder.Set("row-mt", "true")
+        discard encoder.SetWhole("threads", i64.From(num.MaxInt(1, num.ProcessorCount())))
+        discard encoder.SetWhole("keyframe-max-dist", gop)
+        return
+    }
+    if !encoder.SetWhole("bitrate", i64.From(kbps)) { discard encoder.SetWhole("target-bitrate", i64.From(kbps) * 1000) }
+}
+
+fn configureAudio(encoder media.Element, name String, format ExportFormat, preset ExportPreset) void {
+    if name == "avenc_aac" { discard encoder.Set("compliance", "-2") }
+    discard encoder.SetWhole("bitrate", i64.From(preset.audioFor(format)) * 1000)
+}
+
+fn configureMuxer(muxer media.Element) void {
+    discard muxer.Set("faststart", "true")
+}

@@ -1,0 +1,275 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.i18n as i18n
+import sinty.numeric as num
+import sit
+import std.format
+
+fn trackHeight() f64 { 4.0 }
+
+fn hoverTrackHeight() f64 { 6.0 }
+
+fn knobSize() f64 { 14.0 }
+
+fn trackInset() f64 { knobSize() / 2.0 }
+
+/// Where a drag or a click on the bar wants to go.
+struct SeekRequest {
+    /// Target position, from 0 to 1.
+    Fraction f64
+    /// False while the pointer is still moving.
+    Final bool
+}
+
+struct seekState {
+    fraction f64
+    buffered f64
+    duration i64
+    dragging bool
+    hover bool
+    hoverX f64
+    accent sit.Rgba
+}
+
+/// Scrubber for the playback position.
+///
+/// Draws the played range in the accent colour over the buffered range, and previews the time under the pointer in a small bubble above it.
+struct SeekBar {
+    Widget sit.CustomWidget
+    state cells.Cell<seekState>
+    /// Fires while scrubbing and once more when the drag ends.
+    Seek cells.Signal<SeekRequest>
+
+    fn Clone(self) SeekBar {
+        SeekBar { Widget = self.Widget state = self.state.Clone() Seek = self.Seek.Clone() }
+    }
+
+    /// Played fraction, from 0 to 1.
+    fn Fraction(self) f64 {
+        cells.Read<seekState, f64>(self.state, fn(state seekState) f64 { state.fraction })
+    }
+
+    fn SetFraction(self, fraction f64) void {
+        const changed = cells.Change<seekState, bool>(self.state, fn(&state seekState) bool capture(fraction) {
+            if state.fraction == fraction return false
+            state.fraction = fraction
+            true
+        })
+        if !changed return
+        self.Widget.UpdateProperty(.ValueNow, sit.AccessibleNumber(fraction * 100.0))
+        self.Widget.QueueDraw()
+    }
+
+    /// Buffered fraction, from 0 to 1, or negative when unknown.
+    fn SetBuffered(self, fraction f64) void {
+        const changed = cells.Change<seekState, bool>(self.state, fn(&state seekState) bool capture(fraction) {
+            if state.buffered == fraction return false
+            state.buffered = fraction
+            true
+        })
+        if changed { self.Widget.QueueDraw() }
+    }
+
+    /// Stream duration in nanoseconds, used for the time preview.
+    fn SetDuration(self, duration i64) void {
+        self.state.Edit(fn(&state seekState) void capture(duration) { state.duration = duration })
+    }
+
+    fn Duration(self) i64 {
+        cells.Read<seekState, i64>(self.state, fn(state seekState) i64 { state.duration })
+    }
+
+    /// True while the pointer drags the knob.
+    fn Dragging(self) bool {
+        cells.Read<seekState, bool>(self.state, fn(state seekState) bool { state.dragging })
+    }
+
+    fn setDragging(self, dragging bool) void {
+        self.state.Edit(fn(&state seekState) void capture(dragging) { state.dragging = dragging })
+    }
+
+    fn setHover(self, hover bool, x f64) void {
+        self.state.Edit(fn(&state seekState) void capture(hover, x) {
+            state.hover = hover
+            state.hoverX = x
+        })
+        self.Widget.QueueDraw()
+    }
+
+    fn fractionAt(self, x f64) f64 {
+        fractionIn(f64.From(self.Widget.GetWidth()), x)
+    }
+
+    fn scrub(self, x f64, final bool) void {
+        self.state.Edit(fn(&state seekState) void capture(x) { state.hoverX = x })
+        self.SetFraction(self.fractionAt(x))
+        if final { self.setDragging(false) }
+        self.Seek.Emit(SeekRequest { Fraction = self.Fraction() Final = final })
+    }
+
+    fn followAccent(self) void {
+        const accent = sit.ParseRgba(sit.ThemeAccent()) else { return }
+        self.state.Edit(fn(&state seekState) void capture(accent) { state.accent = accent })
+        self.Widget.QueueDraw()
+    }
+
+    fn draw(self, snapshot sit.Snapshot, width i32, height i32) void {
+        const shown = cells.Read<seekState, seekState>(self.state, fn(state seekState) seekState { copyOfSeek(state) })
+        const wide = f64.From(width)
+        const tall = f64.From(height)
+        const inset = trackInset()
+        const span = wide - 2.0 * inset
+        if span <= 0.0 return
+        const active = shown.hover || shown.dragging
+        const thick = if active { hoverTrackHeight() } else { trackHeight() }
+        const y = (tall - thick) / 2.0
+        drawBar(snapshot, inset, y, span, thick, white(0.22))
+        if shown.buffered > 0.0 { drawBar(snapshot, inset, y, span * num.Clamp(shown.buffered, 0.0, 1.0), thick, white(0.34)) }
+        if active && !shown.dragging { drawBar(snapshot, inset, y, fractionIn(wide, shown.hoverX) * span, thick, white(0.30)) }
+        const played = span * num.Clamp(shown.fraction, 0.0, 1.0)
+        if played > 0.0 { drawBar(snapshot, inset, y, played, thick, shown.accent) }
+        const knob = if active { knobSize() } else { 10.0 }
+        const knobX = inset + played - knob / 2.0
+        const knobY = tall / 2.0 - knob / 2.0
+        snapshot.AppendOutsetShadow(knobX, knobY, knob, knob, knob / 2.0, shade(0.45), 0.0, 1.0, 0.0, 3.0)
+        drawBar(snapshot, knobX, knobY, knob, knob, white(1.0))
+        if active && shown.duration > 0 {
+            const at = if shown.dragging { shown.fraction } else { fractionIn(wide, shown.hoverX) }
+            self.drawPreview(snapshot, wide, at, FormatPlayTime(num.LongOfReal(at * sinty.FloatOf(shown.duration))))
+        }
+    }
+
+    fn drawPreview(self, snapshot sit.Snapshot, width f64, at f64, label String) void {
+        const inset = trackInset()
+        var layout = self.Widget.CreatePangoLayout("")
+        layout.SetMarkup("<span font_features='tnum' weight='semibold'>" + label + "</span>")
+        const size = layout.PixelSize()
+        const boxWidth = f64.From(size.Width) + 16.0
+        const boxHeight = f64.From(size.Height) + 6.0
+        const middle = inset + at * (width - 2.0 * inset)
+        const x = num.Clamp(middle - boxWidth / 2.0, -inset, width + inset - boxWidth)
+        const y = -boxHeight - 12.0
+        snapshot.AppendOutsetShadow(x, y, boxWidth, boxHeight, boxHeight / 2.0, shade(0.4), 0.0, 2.0, 0.0, 8.0)
+        drawBar(snapshot, x, y, boxWidth, boxHeight, shade(0.78))
+        const edge = white(0.16)
+        snapshot.AppendBorder(x, y, boxWidth, boxHeight, boxHeight / 2.0, [1.0, 1.0, 1.0, 1.0], [edge, edge, edge, edge])
+        drawLayout(snapshot, layout, x + 8.0, y + 3.0, white(1.0))
+    }
+}
+
+fn copyOfSeek(state seekState) seekState {
+    seekState {
+        fraction = state.fraction buffered = state.buffered duration = state.duration dragging = state.dragging
+        hover = state.hover hoverX = state.hoverX accent = state.accent
+    }
+}
+
+fn fractionIn(width f64, x f64) f64 {
+    const span = width - 2.0 * trackInset()
+    if span <= 0.0 return 0.0
+    num.Clamp((x - trackInset()) / span, 0.0, 1.0)
+}
+
+fn white(alpha f64) sit.Rgba {
+    sit.Rgba { Red = 1.0 Green = 1.0 Blue = 1.0 Alpha = alpha }
+}
+
+fn shade(alpha f64) sit.Rgba {
+    sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = alpha }
+}
+
+/// Fills a bar whose ends are round.
+fn drawBar(snapshot sit.Snapshot, x f64, y f64, width f64, height f64, color sit.Rgba) void {
+    if width <= 0.0 return
+    snapshot.PushRoundedClip(x, y, width, height, height / 2.0)
+    snapshot.AppendColor(color, x, y, width, height)
+    snapshot.Pop()
+}
+
+/// Draws laid out text at a spot of a snapshot.
+fn drawLayout(snapshot sit.Snapshot, layout sit.Layout, x f64, y f64, color sit.Rgba) void {
+    var shown = layout
+    const size = shown.PixelSize()
+    snapshot.AppendCairo(x, y, f64.From(size.Width) + 1.0, f64.From(size.Height) + 1.0, fn(canvas sit.Canvas) void capture(shown, color, x, y) {
+        var drawn = shown
+        canvas.SetSourceRgba(color.Red, color.Green, color.Blue, color.Alpha)
+        canvas.MoveTo(x, y)
+        sit.ShowLayout(canvas, &drawn)
+    })
+}
+
+/// Formats a duration in nanoseconds as m:ss or h:mm:ss.
+fn FormatPlayTime(duration i64) String {
+    const total = if duration > 0 { duration / 1000000000 } else { 0 }
+    const hours = total / 3600
+    const minutes = total / 60 % 60
+    const seconds = twoDigits(total % 60)
+    if hours > 0 return format.I64(hours) + ":" + twoDigits(minutes) + ":" + seconds
+    format.I64(minutes) + ":" + seconds
+}
+
+fn twoDigits(value i64) String {
+    if value < 10 return "0" + format.I64(value)
+    format.I64(value)
+}
+
+fn NewSeekBar() SeekBar {
+    const widget = sit.NewCustomWidget("videos-seek-bar")
+    widget.SetAccessibleRole(.Slider)
+    widget.SetHexpand(true)
+    widget.SetValign(.Center)
+    widget.SetSizeRequest(-1, 20)
+    widget.SetFocusable(false)
+    widget.SetCursorFromName("pointer")
+    widget.UpdateProperty(.Label, sit.AccessibleString(i18n.Tr("Position")))
+    widget.UpdateProperty(.ValueMin, sit.AccessibleNumber(0.0))
+    widget.UpdateProperty(.ValueMax, sit.AccessibleNumber(100.0))
+    const bar = SeekBar {
+        Widget = widget
+        state = cells.NewCell<seekState>(seekState { fraction = 0.0 buffered = -1.0 duration = 0 dragging = false hover = false hoverX = 0.0 accent = white(1.0) })
+        Seek = cells.NewSignal<SeekRequest>()
+    }
+    const drawn = bar.Clone()
+    widget.OnDraw(fn(snapshot sit.Snapshot, width i32, height i32) void capture($drawn) { drawn.draw(snapshot, width, height) })
+    const motion = sit.NewEventControllerMotion()
+    const entered = bar.Clone()
+    discard motion.OnEnter(fn(x f64, y f64) void capture($entered) {
+        discard y
+        entered.setHover(true, x)
+    })
+    const moved = bar.Clone()
+    discard motion.OnMotion(fn(x f64, y f64) void capture($moved) {
+        discard y
+        moved.state.Edit(fn(&state seekState) void capture(x) { state.hoverX = x })
+        moved.Widget.QueueDraw()
+    })
+    const left = bar.Clone()
+    discard motion.OnLeave(fn() void capture($left) { left.setHover(false, 0.0) })
+    widget.AddController(motion)
+    const drag = sit.NewGestureDrag()
+    const begun = bar.Clone()
+    discard drag.OnDragBegin(fn(x f64, y f64) void capture($begun) {
+        discard y
+        begun.setDragging(true)
+        begun.scrub(x, false)
+    })
+    const updated = bar.Clone()
+    discard drag.OnDragUpdate(fn(x f64, y f64) void capture($updated, drag) {
+        discard y
+        const start = drag.GetStartPoint() else { return }
+        updated.scrub(start[0] + x, false)
+    })
+    const ended = bar.Clone()
+    discard drag.OnDragEnd(fn(x f64, y f64) void capture($ended, drag) {
+        discard y
+        const start = drag.GetStartPoint() else { return }
+        ended.scrub(start[0] + x, true)
+    })
+    widget.AddController(drag)
+    bar.followAccent()
+    const themed = bar.Clone()
+    sinty.OnAccentChanged(widget, fn() void capture($themed) { themed.followAccent() })
+    bar
+}

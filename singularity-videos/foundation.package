@@ -1,0 +1,25 @@
+format foundation.package/v1
+name singularity-videos
+version 0.1.0
+language 1
+fcs strict
+target linux
+source src
+test_source tests
+dependency gvariant ^0.1.0 registry foundation
+dependency keyfile ^0.1.0 registry foundation
+dependency reals ^0.1.5 registry foundation
+dependency sinty 0.1.62 path ../../libsinty-own/repo/sinty
+dependency sinty.cells 0.1.0 path ../../libsinty-own/repo/cells
+dependency sinty.collections ^0.1.2 registry foundation
+dependency sinty.i18n 0.1.6 path ../../libsinty-own/repo/i18n
+dependency sinty.imaging 0.1.2 path ../../libsinty-own/repo/imaging
+dependency sinty.media 0.1.0 path ../../libsinty-own/repo/media
+dependency sinty.mediasources 0.1.0 path ../../libsinty-own/repo/mediasources
+dependency sinty.numeric 0.1.4 path ../../libsinty-own/repo/numeric
+dependency sinty.services 0.1.23 path ../../libsinty-own/repo/services
+dependency sinty.textrecognition 0.1.1 path ../../libsinty-own/repo/textrecognition
+dependency sit 1.0.0 path ../../libsinty-own/sit/foundation/sit
+dependency sit.gio 1.0.0 path ../../libsinty-own/sit/foundation/gio
+dependency texts ^0.1.15 registry foundation
+dependency trim 0.1.0 path ../trim
