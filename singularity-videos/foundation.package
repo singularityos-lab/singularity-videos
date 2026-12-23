@@ -17,6 +17,7 @@ dependency sinty.imaging 0.1.2 path ../../libsinty-own/repo/imaging
 dependency sinty.media 0.1.0 path ../../libsinty-own/repo/media
 dependency sinty.mediasources 0.1.0 path ../../libsinty-own/repo/mediasources
 dependency sinty.numeric 0.1.4 path ../../libsinty-own/repo/numeric
+dependency sinty.platform 0.1.0 path ../../libsinty-own/repo/platform
 dependency sinty.services 0.1.23 path ../../libsinty-own/repo/services
 dependency sinty.textrecognition 0.1.1 path ../../libsinty-own/repo/textrecognition
 dependency sit 1.0.0 path ../../libsinty-own/sit/foundation/sit

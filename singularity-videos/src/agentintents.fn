@@ -28,7 +28,7 @@ fn hundredthsJson(value f64) String {
     const rest = hundredths % 100
     if rest == 0 return format.I64(hundredths / 100)
     if rest % 10 == 0 return format.I64(hundredths / 100) + "." + format.I64(rest / 10)
-    format.I64(hundredths / 100) + "." + twoDigits(rest)
+    format.I64(hundredths / 100) + "." + videohistory.TwoDigits(rest)
 }
 
 fn boolJson(value bool) String { if value { "true" } else { "false" } }

@@ -103,6 +103,7 @@ struct MediaBin {
         const gone = collections.At<binRow>(self.rows(), index)
         self.state.Edit(fn(&state binState) void capture(index) { discard state.rows.RemoveAt(index) })
         self.sources.Remove(gone.row.Button)
+        sit.ReleaseWidget(gone.row.Button)
         self.updateSections()
     }
 

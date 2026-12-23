@@ -658,8 +658,8 @@ fn mediaCommands() texts.List {
 
 fn momentTime(seconds i32) String {
     const wide = i64.From(seconds)
-    const rest = twoDigits(wide % 60)
-    if seconds >= 3600 return format.I64(wide / 3600) + ":" + twoDigits(wide / 60 % 60) + ":" + rest
+    const rest = videohistory.TwoDigits(wide % 60)
+    if seconds >= 3600 return format.I64(wide / 3600) + ":" + videohistory.TwoDigits(wide / 60 % 60) + ":" + rest
     format.I64(wide / 60) + ":" + rest
 }
 

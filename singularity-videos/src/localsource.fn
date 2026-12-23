@@ -4,10 +4,11 @@ import sinty
 import sinty.collections as collections
 import sinty.i18n as i18n
 import sinty.mediasources as sources
+import sinty.platform as platform
+import sinty.values as values
 import sit.gio as gio
 import std.concurrent
 import std.format
-import std.fs
 import std.text
 import texts
 import videohistory
@@ -50,37 +51,39 @@ struct foundFile implements collections.Cloner<foundFile> {
     }
 }
 
-/// The folders and then the videos of a folder, each in reading order.
-fn listVideos(path String, stop concurrent.Cancellation) collections.Vec<foundFile> {
+/// The folders and then the videos of a folder, each in reading order; a folder that does not exist is empty.
+fn listVideos(path String, stop concurrent.Cancellation) Result<collections.Vec<foundFile>, values.Fault> {
     var folders = collections.NewVec<foundFile>()
     var files = collections.NewVec<foundFile>()
-    const opened = fs.OpenDir(path) else { return files }
-    var reader = opened
+    const reader = platform.EnumerateChildren(platform.FileForPath(path), true) else fault {
+        if fault.Matches("GLib.IOError.NOT_FOUND") return .Ok(files)
+        return .Err(fault)
+    }
     while !stop.IsRequested() {
-        const next = reader.Next() else { break }
-        const name = next else { break }
-        if text.StartsWith(name, ".") continue
+        const info = reader.NextFile()
+        if info.IsNull() break
+        if info.GetIsHidden() continue
+        const name = info.GetName()
         const child = gio.BuildFilename(path, name)
-        const facts = gio.Stat(child) else { continue }
-        if (facts.Mode & 61440) == 16384 {
-            folders.Push(foundFile { path = child title = text.Copy(name) folder = true modified = 0 })
+        if info.GetFileType().Same(.Directory) {
+            folders.Push(foundFile { path = child title = name folder = true modified = 0 })
             continue
         }
-        if !IsVideoName(name, "") && !text.StartsWith(gio.ContentTypeGuess(.Some(text.Copy(name)), .None, 0).Mime, "video/") continue
-        files.Push(foundFile { path = child title = titleOfFile(name) folder = false modified = facts.Mtime })
+        const kind = info.GetContentType() else { "" }
+        if !IsVideoName(name, kind) continue
+        files.Push(foundFile { path = child title = titleOfFile(name) folder = false modified = info.GetAttributeInt64("time::modified") })
     }
-    discard reader.Close()
     folders.Sort(fn(one foundFile, two foundFile) i32 { gio.Utf8Collate(one.title, two.title) })
     files.Sort(fn(one foundFile, two foundFile) i32 { sinty.CompareFilenames(one.title, two.title) })
     files.Each(fn(index i32, file foundFile) void capture(&folders) {
         discard index
         folders.Push(file.Clone())
     })
-    folders
+    .Ok(folders)
 }
 
 /// The videos under a folder whose title holds the words, at most 200 of them.
-fn searchVideos(root String, query String, stop concurrent.Cancellation) collections.Vec<foundFile> {
+fn searchVideos(root String, query String, stop concurrent.Cancellation) Result<collections.Vec<foundFile>, values.Fault> {
     const wanted = gio.Utf8Casefold(query)
     var matches = collections.NewVec<foundFile>()
     var queue = texts.NewList()
@@ -89,7 +92,8 @@ fn searchVideos(root String, query String, stop concurrent.Cancellation) collect
     while visited < queue.Len() && visited < 200 && matches.Len() < 200 && !stop.IsRequested() {
         const folder = queue.At(visited)
         visited += 1
-        listVideos(folder, stop).Each(fn(index i32, file foundFile) void capture(&queue, &matches, wanted) {
+        const listed = listVideos(folder, stop) else fault { return .Err(fault) }
+        listed.Each(fn(index i32, file foundFile) void capture(&queue, &matches, wanted) {
             discard index
             if file.folder {
                 queue.Append(text.Copy(file.path))
@@ -98,7 +102,7 @@ fn searchVideos(root String, query String, stop concurrent.Cancellation) collect
             if text.Contains(gio.Utf8Casefold(file.title), wanted) { matches.Push(file.Clone()) }
         })
     }
-    matches
+    .Ok(matches)
 }
 
 fn itemOfFile(file foundFile) sources.MediaItem {
@@ -134,6 +138,11 @@ fn answerPage(request sources.PageRequest, page sources.MediaPage) void {
     request.Done.Call(.Ok(page.Clone()))
 }
 
+/// Tells whoever asked that a folder could not be read.
+fn answerFault(request sources.PageRequest, fault values.Fault) void {
+    request.Done.Call(.Err(sources.NewProblem(if request.Stop.IsRequested() { .Cancelled } else { .Protocol }, fault.Message)))
+}
+
 fn copyRequest(request sources.PageRequest) sources.PageRequest {
     sources.PageRequest {
         Node = text.Copy(request.Node) Query = text.Copy(request.Query) Kinds = request.Kinds
@@ -146,12 +155,17 @@ fn browseLocal(request sources.PageRequest, root String) void {
     const path = if atRoot { text.Copy(root) } else { texts.Slice(request.Node, 4, text.ByteLen(request.Node)) }
     const title = if atRoot { Tr("Videos") } else { gio.PathBasename(path) }
     const asked = copyRequest(request)
-    discard sinty.RunCancellable<collections.Vec<foundFile>>(request.Stop, fn(stop concurrent.Cancellation) collections.Vec<foundFile> capture($path) {
+    discard sinty.RunCancellable<Result<collections.Vec<foundFile>, values.Fault>>(request.Stop, fn(stop concurrent.Cancellation) Result<collections.Vec<foundFile>, values.Fault> capture($path) {
         listVideos(path, stop)
-    }, fn(files collections.Vec<foundFile>) void capture($asked, $title, atRoot) {
-        var page = pageOfFiles(title, files)
-        if atRoot && page.Items.Len() == 0 { page.Notice = Tr("No videos in your Videos folder.") }
-        answerPage(asked, page)
+    }, fn(listed Result<collections.Vec<foundFile>, values.Fault>) void capture($asked, $title, atRoot) {
+        match listed {
+            Ok(files): {
+                var page = pageOfFiles(title, files)
+                if atRoot && page.Items.Len() == 0 { page.Notice = Tr("No videos in your Videos folder.") }
+                answerPage(asked, page)
+            }
+            Err(fault): answerFault(asked, fault)
+        }
     })
 }
 
@@ -160,10 +174,13 @@ fn searchLocal(request sources.PageRequest, root String) void {
     const query = text.Copy(request.Query)
     const title = i18n.Fill1(Tr("Results for “%s”"), query)
     const asked = copyRequest(request)
-    discard sinty.RunCancellable<collections.Vec<foundFile>>(request.Stop, fn(stop concurrent.Cancellation) collections.Vec<foundFile> capture($path, $query) {
+    discard sinty.RunCancellable<Result<collections.Vec<foundFile>, values.Fault>>(request.Stop, fn(stop concurrent.Cancellation) Result<collections.Vec<foundFile>, values.Fault> capture($path, $query) {
         searchVideos(path, query, stop)
-    }, fn(files collections.Vec<foundFile>) void capture($asked, $title) {
-        answerPage(asked, pageOfFiles(title, files))
+    }, fn(listed Result<collections.Vec<foundFile>, values.Fault>) void capture($asked, $title) {
+        match listed {
+            Ok(files): answerPage(asked, pageOfFiles(title, files))
+            Err(fault): answerFault(asked, fault)
+        }
     })
 }
 

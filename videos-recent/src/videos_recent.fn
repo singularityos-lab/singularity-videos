@@ -38,7 +38,7 @@ fn videosRecentActivate(context plugins.PluginContext) void {
             discard index
             const uri = text.Copy(entry.Uri)
             const icon = if entry.Resumable() { "media-playback-start-symbolic" } else { "video-x-generic-symbolic" }
-            menu.AddIconItem(videohistory.HistoryLabel(entry), .Some(icon), fn() void capture($uri) { openVideo(uri) })
+            menu.AddItem(videohistory.HistoryLabel(entry), icon, fn() void capture($uri) { openVideo(uri) })
         })
         true
     })

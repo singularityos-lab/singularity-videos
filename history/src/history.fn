@@ -206,12 +206,13 @@ fn FormatPlayTime(duration i64) String {
     const total = if duration > 0 { duration / 1000000000 } else { 0 }
     const hours = total / 3600
     const minutes = total / 60 % 60
-    const seconds = twoDigits(total % 60)
-    if hours > 0 return format.I64(hours) + ":" + twoDigits(minutes) + ":" + seconds
+    const seconds = TwoDigits(total % 60)
+    if hours > 0 return format.I64(hours) + ":" + TwoDigits(minutes) + ":" + seconds
     format.I64(minutes) + ":" + seconds
 }
 
-fn twoDigits(value i64) String {
+/// A number with at least two digits.
+fn TwoDigits(value i64) String {
     if value < 10 return "0" + format.I64(value)
     format.I64(value)
 }

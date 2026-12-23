@@ -268,6 +268,14 @@ fn videosMenubar() sit.Menu {
 
 fn main(args [String]) i32 {
     i18n.SetLocale("singularity-videos", i18n.ProgramLocaleDirectory())
+    var options = sinty.NewAppOptions("singularity-videos")
+    options.Add("resume-last", "", Tr("Resume the last video"), "")
+    options.Add("open-video", "", Tr("Choose a video to play"), "")
+    options.Add("trim", "", Tr("Open the files in the trim editor"), "")
+    match options.Settle(args) {
+        Some(status): { return status }
+        None: {}
+    }
     sit.ThemeForceScheme(true)
     sinty.RunApp<VideosApp>(videosAppId(), "singularity-videos", Tr("Videos"), true, args, fn(host sinty.AppHost) VideosApp {
         VideosApp { holder = WindowHolder { host = host held = cells.NewCell<heldWindow>(heldWindow { window = .None trimFiles = false wanted = "" }) } }

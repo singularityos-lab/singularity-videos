@@ -364,7 +364,10 @@ struct VideoBrowsePage {
 
     fn showSection(self, icon String, title String, subtitle String) sinty.WelcomePage {
         match self.stack.GetChildByName("section") {
-            Some(old): self.stack.Remove(old)
+            Some(old): {
+                self.stack.Remove(old)
+                sit.ReleaseWidget(old)
+            }
             None: {}
         }
         const page = sinty.NewWelcomePage(icon, title, subtitle)
@@ -400,7 +403,11 @@ struct VideoBrowsePage {
     }
 
     fn render(self, level BrowseLevel) void {
-        self.grid.RemoveAll()
+        while true {
+            const tile = self.grid.GetFirstChild() else { break }
+            self.grid.Remove(tile)
+            sit.ReleaseWidget(tile)
+        }
         self.state.Edit(fn(&state browseState) void { state.shown.Clear() })
         self.appendTiles(level.Items)
         self.stack.SetVisibleChildName("items")
