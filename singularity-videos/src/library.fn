@@ -88,7 +88,7 @@ struct VideoLibrary {
         }
         if id == BinRecent() {
             self.Browse.SetRecentItems(self.RecentItems())
-            self.Browse.OpenRoot(.None, "", i18n.Tr("Recent"))
+            self.Browse.OpenRoot(.None, "", Tr("Recent"))
         } else {
             const source = self.Registry.Find(id) else { return }
             self.Browse.OpenRoot(.Some(source.Clone()), "", source.Title())
@@ -156,7 +156,7 @@ struct VideoLibrary {
     /// Opens what a person typed or pasted: a file, a page of a known service or a video on the web.
     fn OpenAddress(self, address String) void {
         const uri = NormalizeAddress(address) else {
-            self.notice(i18n.Tr("Not a web address or file."))
+            self.notice(Tr("Not a web address or file."))
             return
         }
         if text.StartsWith(uri, "file://") {
@@ -248,7 +248,7 @@ struct VideoLibrary {
     fn OpenUri(self, uri String) void {
         if uri == "settings:app" || uri == "settings:accounts" {
             const opened = if uri == "settings:app" { sinty.OpenAppSettings(videosAppId()) } else { sinty.OpenSettings("accounts") }
-            if !opened { self.notice(i18n.Fill1(i18n.Tr("Settings unavailable: %s"), "dev.sinty.desktop")) }
+            if !opened { self.notice(i18n.Fill1(Tr("Settings unavailable: %s"), "dev.sinty.desktop")) }
             return
         }
         self.Host.OpenExternal(uri)
@@ -321,7 +321,7 @@ struct VideoLibrary {
             }
             Embed: self.startEmbed(item, playback)
             External: self.OpenUri(if playback.Uri != "" { playback.Uri + "" } else { item.ExternalUrl + "" })
-            _: self.notice(i18n.Tr("This source has no playable videos."))
+            _: self.notice(Tr("This source has no playable videos."))
         }
     }
 
@@ -374,7 +374,7 @@ struct VideoLibrary {
         const entry = NewVideoHistory().Find(key) else { return false }
         if !entry.Remote() return false
         if !self.Registry.Find(entry.SourceId).IsSome() {
-            self.notice(i18n.Tr("Video source unavailable."))
+            self.notice(Tr("Video source unavailable."))
             return true
         }
         var item = sources.NewMediaItem(entry.SourceId, entry.ItemId, .Video, entry.Title())

@@ -143,13 +143,13 @@ fn copyRequest(request sources.PageRequest) sources.PageRequest {
 fn browseLocal(request sources.PageRequest, root String) void {
     const atRoot = request.Node == ""
     const path = if atRoot { text.Copy(root) } else { texts.Slice(request.Node, 4, text.ByteLen(request.Node)) }
-    const title = if atRoot { i18n.Tr("Videos") } else { gio.PathBasename(path) }
+    const title = if atRoot { Tr("Videos") } else { gio.PathBasename(path) }
     const asked = copyRequest(request)
     discard sinty.RunCancellable<collections.Vec<foundFile>>(request.Stop, fn(stop concurrent.Cancellation) collections.Vec<foundFile> capture($path) {
         listVideos(path, stop)
     }, fn(files collections.Vec<foundFile>) void capture($asked, $title, atRoot) {
         var page = pageOfFiles(title, files)
-        if atRoot && page.Items.Len() == 0 { page.Notice = i18n.Tr("No videos in your Videos folder.") }
+        if atRoot && page.Items.Len() == 0 { page.Notice = Tr("No videos in your Videos folder.") }
         answerPage(asked, page)
     })
 }
@@ -157,7 +157,7 @@ fn browseLocal(request sources.PageRequest, root String) void {
 fn searchLocal(request sources.PageRequest, root String) void {
     const path = text.Copy(root)
     const query = text.Copy(request.Query)
-    const title = i18n.Fill1(i18n.Tr("Results for “%s”"), query)
+    const title = i18n.Fill1(Tr("Results for “%s”"), query)
     const asked = copyRequest(request)
     discard sinty.RunCancellable<collections.Vec<foundFile>>(request.Stop, fn(stop concurrent.Cancellation) collections.Vec<foundFile> capture($path, $query) {
         searchVideos(path, query, stop)
@@ -169,7 +169,7 @@ fn searchLocal(request sources.PageRequest, root String) void {
 /// The source of the videos kept in a folder of this computer.
 fn NewLocalVideosSource(root String) sources.MediaSource {
     const source = sources.NewMediaSource(sources.SourceInfo {
-        Id = LocalSourceId() Title = i18n.Tr("Videos") IconName = "folder-videos-symbolic" Kinds = sources.KindVideo()
+        Id = LocalSourceId() Title = Tr("Videos") IconName = "folder-videos-symbolic" Kinds = sources.KindVideo()
         Features = sources.FeatureBrowse() | sources.FeatureSearch() | sources.FeaturePlay() AccountCapability = ""
     })
     const browsed = text.Copy(root)
@@ -179,7 +179,7 @@ fn NewLocalVideosSource(root String) sources.MediaSource {
     source.SetResolve(fn(request sources.PlayRequest) void {
         const id = text.Copy(request.Item.Id)
         if !text.StartsWith(id, "file:") {
-            request.Done.Call(.Err(sources.NewProblem(.NotFound, i18n.Tr("Unknown item"))))
+            request.Done.Call(.Err(sources.NewProblem(.NotFound, Tr("Unknown item"))))
             return
         }
         request.Done.Call(.Ok(sources.StreamPlayback(gio.LocalFileUri(pathOfItem(id)))))

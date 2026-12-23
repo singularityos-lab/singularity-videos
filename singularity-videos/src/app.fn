@@ -230,46 +230,46 @@ fn setAccels(host sinty.AppHost) void {
 fn videosMenubar() sit.Menu {
     const file = sit.NewMenu()
     file.AppendSection(.None, sinty.MenuOf([
-        sinty.NewMenuLine(i18n.Tr("Open Video…"), "app.open"),
-        sinty.NewMenuLine(i18n.Tr("Open Address…"), "win.open-address")
+        sinty.NewMenuLine(Tr("Open Video…"), "app.open"),
+        sinty.NewMenuLine(Tr("Open Address…"), "win.open-address")
     ]))
     const sharing = sit.NewMenu()
-    sharing.Append(.Some(i18n.Tr("Share…")), .Some("win.share"))
-    if sinty.NotesAvailable() { sharing.Append(.Some(i18n.Tr("Add Moment to a Note…")), .Some("win.add-moment")) }
+    sharing.Append(.Some(Tr("Share…")), .Some("win.share"))
+    if sinty.NotesAvailable() { sharing.Append(.Some(Tr("Add Moment to a Note…")), .Some("win.add-moment")) }
     file.AppendSection(.None, sharing)
     file.AppendSection(.None, sinty.MenuOf([
-        sinty.NewMenuLine(i18n.Tr("Close Window"), "win.close"),
-        sinty.NewMenuLine(i18n.Tr("Quit"), "app.quit")
+        sinty.NewMenuLine(Tr("Close Window"), "win.close"),
+        sinty.NewMenuLine(Tr("Quit"), "app.quit")
     ]))
     const editing = sit.NewMenu()
-    editing.AppendSection(.None, sinty.MenuOf([sinty.NewMenuLine(i18n.Tr("Trim Video…"), "win.trim")]))
-    editing.AppendSection(.None, sinty.MenuOf([sinty.NewMenuLine(i18n.Tr("Settings"), "app.settings")]))
+    editing.AppendSection(.None, sinty.MenuOf([sinty.NewMenuLine(Tr("Trim Video…"), "win.trim")]))
+    editing.AppendSection(.None, sinty.MenuOf([sinty.NewMenuLine(Tr("Settings"), "app.settings")]))
     const playback = sit.NewMenu()
     playback.AppendSection(.None, sinty.MenuOf([
-        sinty.NewMenuLine(i18n.Tr("Play or Pause"), "win.play-pause"),
-        sinty.NewMenuLine(i18n.Tr("Stop"), "win.stop")
+        sinty.NewMenuLine(Tr("Play or Pause"), "win.play-pause"),
+        sinty.NewMenuLine(Tr("Stop"), "win.stop")
     ]))
     playback.AppendSection(.None, sinty.MenuOf([
-        sinty.NewMenuLine(i18n.Tr("Skip Back 10 Seconds"), "win.skip-back"),
-        sinty.NewMenuLine(i18n.Tr("Skip Forward 10 Seconds"), "win.skip-forward")
+        sinty.NewMenuLine(Tr("Skip Back 10 Seconds"), "win.skip-back"),
+        sinty.NewMenuLine(Tr("Skip Forward 10 Seconds"), "win.skip-forward")
     ]))
     playback.AppendSection(.None, sinty.MenuOf([
-        sinty.NewMenuLine(i18n.Tr("Volume Up"), "win.volume-up"),
-        sinty.NewMenuLine(i18n.Tr("Volume Down"), "win.volume-down"),
-        sinty.NewMenuLine(i18n.Tr("Mute"), "win.mute")
+        sinty.NewMenuLine(Tr("Volume Up"), "win.volume-up"),
+        sinty.NewMenuLine(Tr("Volume Down"), "win.volume-down"),
+        sinty.NewMenuLine(Tr("Mute"), "win.mute")
     ]))
     const menu = sit.NewMenu()
-    menu.AppendSubmenu(.Some(i18n.Tr("File")), file)
-    menu.AppendSubmenu(.Some(i18n.Tr("Edit")), editing)
-    menu.AppendSubmenu(.Some(i18n.Tr("View")), sinty.MenuOf([sinty.NewMenuLine(i18n.Tr("Fullscreen"), "win.fullscreen")]))
-    menu.AppendSubmenu(.Some(i18n.Tr("Playback")), playback)
+    menu.AppendSubmenu(.Some(Tr("File")), file)
+    menu.AppendSubmenu(.Some(Tr("Edit")), editing)
+    menu.AppendSubmenu(.Some(Tr("View")), sinty.MenuOf([sinty.NewMenuLine(Tr("Fullscreen"), "win.fullscreen")]))
+    menu.AppendSubmenu(.Some(Tr("Playback")), playback)
     menu
 }
 
 fn main(args [String]) i32 {
     i18n.SetLocale("singularity-videos", i18n.ProgramLocaleDirectory())
     sit.ThemeForceScheme(true)
-    sinty.RunApp<VideosApp>(videosAppId(), "singularity-videos", i18n.Tr("Videos"), true, args, fn(host sinty.AppHost) VideosApp {
+    sinty.RunApp<VideosApp>(videosAppId(), "singularity-videos", Tr("Videos"), true, args, fn(host sinty.AppHost) VideosApp {
         VideosApp { holder = WindowHolder { host = host held = cells.NewCell<heldWindow>(heldWindow { window = .None trimFiles = false wanted = "" }) } }
     })
 }

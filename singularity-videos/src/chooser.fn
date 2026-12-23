@@ -33,7 +33,7 @@ fn mediaDialog(title String, accept String) sit.FileDialog {
     const filter = sit.NewFileFilter()
     filter.AddMimeType("video/*")
     filter.AddMimeType("audio/*")
-    filter.SetName(i18n.Tr("Media Files"))
+    filter.SetName(Tr("Media Files"))
     dialog.SetFilters([filter])
     dialog.SetDefaultFilter(filter)
     dialog

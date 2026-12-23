@@ -176,7 +176,7 @@ methods PlayerWindow {
                 Some(trimmed): {
                     if self.Playing() { self.togglePlay() }
                     const editor = self.ensureTrim()
-                    self.App.SetTitle(i18n.Tr("Trim"))
+                    self.App.SetTitle(Tr("Trim"))
                     self.parts.Stack.SetVisibleChildName("trim")
                     const window = self.Clone()
                     editor.RestoreState(trimmed, fn() void capture($window) { window.syncBubbles() })

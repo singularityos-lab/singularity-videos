@@ -116,11 +116,11 @@ fn NewMediaBin() MediaBin {
     bar.Root.AddCssClass("sx-media-bin")
     const events = cells.NewSignal<BinEvent>()
     const files = events.Clone()
-    discard bar.AddBubbleIcon("document-open-symbolic", i18n.Tr("Open Video (Ctrl+O)"), fn() void capture($files) { files.Emit(.OpenFiles) })
+    discard bar.AddBubbleIcon("document-open-symbolic", Tr("Open Video (Ctrl+O)"), fn() void capture($files) { files.Emit(.OpenFiles) })
     const address = events.Clone()
-    discard bar.AddBubbleIcon("insert-link-symbolic", i18n.Tr("Open Address (Ctrl+L)"), fn() void capture($address) { address.Emit(.OpenAddress) })
+    discard bar.AddBubbleIcon("insert-link-symbolic", Tr("Open Address (Ctrl+L)"), fn() void capture($address) { address.Emit(.OpenAddress) })
     const typed = events.Clone()
-    const search = bar.AddBubbleSearch(i18n.Tr("Search"), fn(value String) void capture($typed) {
+    const search = bar.AddBubbleSearch(Tr("Search"), fn(value String) void capture($typed) {
         const words = texts.Trim(value)
         if words == "" {
             typed.Emit(.SearchCleared)
@@ -134,16 +134,16 @@ fn NewMediaBin() MediaBin {
         if words != "" { submitted.Emit(.SearchSubmitted(query = words)) }
     })
     const library = sit.NewBox(.Vertical, 0)
-    const label = sinty.NewSidebarSectionLabel(i18n.Tr("Sources"))
+    const label = sinty.NewSidebarSectionLabel(Tr("Sources"))
     const bin = MediaBin {
         Bar = bar Events = events sourcesLabel = label sources = sit.NewBox(.Vertical, 0) search = search
         state = cells.NewCell<binState>(binState { rows = collections.NewVec<binRow>() active = "" })
     }
-    bar.Content.Append(sinty.NewSidebarSectionLabel(i18n.Tr("Library")))
+    bar.Content.Append(sinty.NewSidebarSectionLabel(Tr("Library")))
     bar.Content.Append(library)
-    bin.addRow(library, BinHome(), "go-home-symbolic", i18n.Tr("Home"))
-    bin.addRow(library, LocalSourceId(), "folder-videos-symbolic", i18n.Tr("Videos"))
-    bin.addRow(library, BinRecent(), "document-open-recent-symbolic", i18n.Tr("Recent"))
+    bin.addRow(library, BinHome(), "go-home-symbolic", Tr("Home"))
+    bin.addRow(library, LocalSourceId(), "folder-videos-symbolic", Tr("Videos"))
+    bin.addRow(library, BinRecent(), "document-open-recent-symbolic", Tr("Recent"))
     bar.Content.Append(label)
     bar.Content.Append(bin.sources)
     bin.updateSections()

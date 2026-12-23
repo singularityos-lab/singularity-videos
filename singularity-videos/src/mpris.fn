@@ -55,7 +55,7 @@ struct VideosMpris {
         const already = cells.Read<mprisState, bool>(self.state, fn(state mprisState) bool { state.remote.IsSome() })
         if already return
         const identity = media.MprisIdentity {
-            Identity = i18n.Tr("Videos")
+            Identity = Tr("Videos")
             DesktopEntry = "dev.sinty.videos"
             CanRaise = true
             UriSchemes = texts.Split("file,http,https", 44)

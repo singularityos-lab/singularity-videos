@@ -323,7 +323,7 @@ fn streamTime(sample media.Sample, time u64) i64 {
 }
 
 fn trackName(found Option<media.TagList>, index i32) String {
-    cells.Peek<media.TagList, String>(found, i18n.Fill1(i18n.Tr("Track %d"), format.I32(index + 1)), fn(tags media.TagList) String capture(index) { taggedName(tags, index) })
+    cells.Peek<media.TagList, String>(found, i18n.Fill1(Tr("Track %d"), format.I32(index + 1)), fn(tags media.TagList) String capture(index) { taggedName(tags, index) })
 }
 
 fn taggedName(tags media.TagList, index i32) String {
@@ -337,7 +337,7 @@ fn taggedName(tags media.TagList, index i32) String {
     if text.ByteLen(title) > 0 && text.ByteLen(language) > 0 return title + " (" + languageLabel(language) + ")"
     if text.ByteLen(title) > 0 return title
     if text.ByteLen(language) > 0 return languageLabel(language)
-    i18n.Fill1(i18n.Tr("Track %d"), format.I32(index + 1))
+    i18n.Fill1(Tr("Track %d"), format.I32(index + 1))
 }
 
 fn languageLabel(code String) String {

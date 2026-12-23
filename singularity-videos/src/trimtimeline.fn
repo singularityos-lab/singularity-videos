@@ -434,7 +434,7 @@ fn NewTrimTimeline(edits trim.EditList) TrimTimeline {
     widget.SetHexpand(true)
     widget.SetSizeRequest(-1, num.Int(waveTop() + waveHeight() + 8.0))
     widget.SetFocusable(true)
-    widget.UpdateProperty(.Label, sit.AccessibleString(i18n.Tr("Timeline")))
+    widget.UpdateProperty(.Label, sit.AccessibleString(Tr("Timeline")))
     const timeline = TrimTimeline {
         Widget = widget
         Scrub = cells.NewSignal<TimelineScrub>()

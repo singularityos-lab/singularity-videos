@@ -88,8 +88,8 @@ struct EmbedPage {
     }
 
     fn showFailure(self, message String) void {
-        self.status.SetTitle(i18n.Tr("Can't Play This Video Here"))
-        self.status.SetDescription(if message != "" { text.Copy(message) } else { i18n.Tr("The service player failed to start.") })
+        self.status.SetTitle(Tr("Can't Play This Video Here"))
+        self.status.SetDescription(if message != "" { text.Copy(message) } else { Tr("The service player failed to start.") })
         self.statusAction.SetVisible(self.ExternalUri() != "")
         self.stack.SetVisibleChildName("status")
         self.StateChanged.Emit()
@@ -143,7 +143,7 @@ fn NewEmbedPage() EmbedPage {
     discard stack.AddNamed(slot, "player")
     const status = sinty.NewStatusPage("video-x-generic", "", "")
     status.Root.SetVexpand(true)
-    const button = sit.NewButtonWithLabel(i18n.Tr("Open in Browser"))
+    const button = sit.NewButtonWithLabel(Tr("Open in Browser"))
     button.AddCssClass("pill")
     button.AddCssClass("suggested-action")
     button.SetHalign(.Center)

@@ -196,6 +196,6 @@ fn RemoteKey(sourceId String, itemId String) String {
 
 /// The title of an entry, with the place to go on from when there is one.
 fn HistoryLabel(entry HistoryEntry) String {
-    if entry.Resumable() return i18n.Fill2(i18n.Tr("%s, at %s"), entry.Title(), FormatPlayTime(entry.Position))
+    if entry.Resumable() return i18n.Fill2(Tr("%s, at %s"), entry.Title(), FormatPlayTime(entry.Position))
     entry.Title()
 }

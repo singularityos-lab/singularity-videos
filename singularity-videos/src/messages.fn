@@ -1,0 +1,9 @@
+package main
+
+import sinty.i18n
+
+/// Translates a message of the app.
+fn Tr(message String) String { i18n.TrIn("singularity-videos", message) }
+
+/// Translates a message that counts things.
+fn TrN(singular String, plural String, count i32) String { i18n.TrNIn("singularity-videos", singular, plural, count) }

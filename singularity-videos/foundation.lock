@@ -27,7 +27,7 @@ package sinty.system 0.1.15 sha256:6e4e528a196bd8a417a837fd0a235f8861398dd9dde0a
 package sinty.textrecognition 0.1.1 sha256:987acfdbfde4cbf14c3d7bc170421b1cd34a6b919a3f7b51cb6ebd23f75ad1ff path ../../libsinty-own/repo/textrecognition
 package sinty.values 0.1.0 sha256:5791210c350597af927328799b3a190fae8be1b872e7180dca3e86e401d6a61e path ../../libsinty-own/repo/values
 package sinty.xml 0.1.0 sha256:6bbb8f0acc64ce7400ee6da40487df954afe8688f8ce2ec85b68133f02534e17 path ../../libsinty-own/repo/xml
-package sit 1.0.0 sha256:83013464d58cc98bf7d0e20e12b0b7173bb4cd5915e29280e7a08221ba34eaec path ../../libsinty-own/sit/foundation/sit
+package sit 1.0.0 sha256:16f7e403e307af88d7b860280777c7af644c2c544cb6889339450757207377a4 path ../../libsinty-own/sit/foundation/sit
 package sit.gio 1.0.0 sha256:7f70e43619bac04bfd487f89e517dbce3ea1b61f463871d8d6dfb4a2694a3142 path ../../libsinty-own/sit/foundation/gio
 package sit.glib 0.1.18 sha256:e29d3cd0dbca3ffbefb05885ba12e85ca0a880a9d28b9ea2beff51fd36a422a2 registry foundation
 package sit.gobject 0.1.10 sha256:c3f414005c9208f8a83c2671124ca4637b25c8c68d4a5a5d1f971ed3d592407a registry foundation

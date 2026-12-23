@@ -98,13 +98,13 @@ methods PlayerWindow {
         self.parts.VolumeValue.SetLabel(format.I32(percent) + "%")
         self.setCommandState("mute", gvariant.Bool(muted))
         self.parts.Volume.SetIconName(volumeIcon(level, muted))
-        self.parts.Volume.SetTooltipText(if muted { i18n.Tr("Volume (Muted)") } else { i18n.Tr("Volume") })
+        self.parts.Volume.SetTooltipText(if muted { Tr("Volume (Muted)") } else { Tr("Volume") })
     }
 
     fn updatePlayIcon(self) void {
         const playing = self.Playing()
         self.parts.Play.SetIconName(if playing { "media-playback-pause-symbolic" } else { "media-playback-start-symbolic" })
-        self.parts.Play.SetTooltipText(if playing { i18n.Tr("Pause") } else { i18n.Tr("Play") })
+        self.parts.Play.SetTooltipText(if playing { Tr("Pause") } else { Tr("Play") })
     }
 
     fn updatePosition(self) void {
@@ -133,14 +133,14 @@ methods PlayerWindow {
             const menu = sit.NewMenu()
             if subtitles.Len() > 0 {
                 const section = sit.NewMenu()
-                section.AppendItem(trackItem(i18n.Tr("Off"), "win.subtitle", -1))
+                section.AppendItem(trackItem(Tr("Off"), "win.subtitle", -1))
                 appendTracks(section, subtitles, "win.subtitle")
-                menu.AppendSection(.Some(i18n.Tr("Subtitles")), section)
+                menu.AppendSection(.Some(Tr("Subtitles")), section)
             }
             if audio.Len() > 1 {
                 const section = sit.NewMenu()
                 appendTracks(section, audio, "win.audio-track")
-                menu.AppendSection(.Some(i18n.Tr("Audio")), section)
+                menu.AppendSection(.Some(Tr("Audio")), section)
             }
             self.parts.Tracks.SetMenuModel(menu)
             styleMenu(self.parts.Tracks)

@@ -223,7 +223,7 @@ fn NewSeekBar() SeekBar {
     widget.SetSizeRequest(-1, 20)
     widget.SetFocusable(false)
     widget.SetCursorFromName("pointer")
-    widget.UpdateProperty(.Label, sit.AccessibleString(i18n.Tr("Position")))
+    widget.UpdateProperty(.Label, sit.AccessibleString(Tr("Position")))
     widget.UpdateProperty(.ValueMin, sit.AccessibleNumber(0.0))
     widget.UpdateProperty(.ValueMax, sit.AccessibleNumber(100.0))
     const bar = SeekBar {

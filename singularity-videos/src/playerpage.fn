@@ -89,7 +89,7 @@ fn newControlRow(seek SeekBar) controlRow {
     slot.Append(seek.Widget)
     seekRow.Append(slot)
     const remaining = sit.NewButtonWithLabel("0:00")
-    remaining.SetTooltipText(i18n.Tr("Show Total Time"))
+    remaining.SetTooltipText(Tr("Show Total Time"))
     remaining.AddCssClass("videos-time-toggle")
     remaining.AddCssClass("videos-time")
     seekRow.Append(remaining)
@@ -97,26 +97,26 @@ fn newControlRow(seek SeekBar) controlRow {
 
     const row = sit.NewCenterBox()
     const startGroup = sit.NewBox(.Horizontal, 2)
-    const volume = controlMenu("audio-volume-high-symbolic", i18n.Tr("Volume"), "videos-ctrl")
+    const volume = controlMenu("audio-volume-high-symbolic", Tr("Volume"), "videos-ctrl")
     startGroup.Append(volume)
     row.SetStartWidget(startGroup)
     const middle = sit.NewBox(.Horizontal, 10)
-    middle.Append(controlButton("media-seek-backward-symbolic", i18n.Tr("Back 10 Seconds"), "win.skip-back", "videos-ctrl"))
-    const play = controlButton("media-playback-start-symbolic", i18n.Tr("Play"), "win.play-pause", "videos-play")
+    middle.Append(controlButton("media-seek-backward-symbolic", Tr("Back 10 Seconds"), "win.skip-back", "videos-ctrl"))
+    const play = controlButton("media-playback-start-symbolic", Tr("Play"), "win.play-pause", "videos-play")
     play.AddCssClass("videos-ctrl")
     play.AddCssClass("circular")
     sinty.FocusSetPrimary(play, true)
     middle.Append(play)
-    middle.Append(controlButton("media-seek-forward-symbolic", i18n.Tr("Forward 10 Seconds"), "win.skip-forward", "videos-ctrl"))
+    middle.Append(controlButton("media-seek-forward-symbolic", Tr("Forward 10 Seconds"), "win.skip-forward", "videos-ctrl"))
     row.SetCenterWidget(middle)
     const endGroup = sit.NewBox(.Horizontal, 2)
-    const tracks = controlMenu("media-view-subtitles-symbolic", i18n.Tr("Subtitles and Audio"), "videos-ctrl")
+    const tracks = controlMenu("media-view-subtitles-symbolic", Tr("Subtitles and Audio"), "videos-ctrl")
     tracks.SetVisible(false)
     endGroup.Append(tracks)
-    const speed = controlMenu("", i18n.Tr("Playback Speed"), "videos-speed")
+    const speed = controlMenu("", Tr("Playback Speed"), "videos-speed")
     speed.AddCssClass("videos-ctrl")
     endGroup.Append(speed)
-    const fullscreen = controlButton("view-fullscreen-symbolic", i18n.Tr("Fullscreen"), "win.fullscreen", "videos-ctrl")
+    const fullscreen = controlButton("view-fullscreen-symbolic", Tr("Fullscreen"), "win.fullscreen", "videos-ctrl")
     endGroup.Append(fullscreen)
     row.SetEndWidget(endGroup)
     controls.Append(row)
@@ -133,13 +133,13 @@ fn buildVolumePopover(button sit.MenuButton) volumeControl {
     box.AddCssClass("videos-volume")
     const mute = sit.NewToggleButton()
     mute.SetIconName("audio-volume-muted-symbolic")
-    mute.SetTooltipText(i18n.Tr("Mute"))
+    mute.SetTooltipText(Tr("Mute"))
     mute.SetActionName("win.mute")
     box.Append(mute)
     const scale = sit.NewScaleWithRange(.Horizontal, 0.0, 100.0, 1.0)
     scale.SetDrawValue(false)
     scale.SetHexpand(true)
-    scale.UpdateProperty(.Label, sit.AccessibleString(i18n.Tr("Volume")))
+    scale.UpdateProperty(.Label, sit.AccessibleString(Tr("Volume")))
     box.Append(scale)
     const value = sit.NewLabel("100%")
     value.AddCssClass("videos-volume-value")
@@ -179,7 +179,7 @@ fn buildSpeedMenu(button sit.MenuButton) sit.Label {
     while index < 7 {
         const at = usize.From(index) else { 0 }
         const rate = rates[at]
-        const wording = if rate == 1.0 { i18n.Tr("Normal") } else { rateLabel(rate) }
+        const wording = if rate == 1.0 { Tr("Normal") } else { rateLabel(rate) }
         index += 1
         const item = sit.NewMenuItem(.Some($wording), .None)
         item.SetActionAndTargetValue(.Some("win.rate"), .Some(gvariant.Double(rate)))
@@ -196,7 +196,7 @@ fn styleMenu(button sit.MenuButton) void {
 }
 
 fn newErrorButton() sit.Button {
-    const again = sit.NewButtonWithLabel(i18n.Tr("Open Another Video"))
+    const again = sit.NewButtonWithLabel(Tr("Open Another Video"))
     again.AddCssClass("suggested-action")
     again.AddCssClass("pill")
     again.SetHalign(.Center)
@@ -240,16 +240,16 @@ fn newPlayerParts(player GstPlayer, seek SeekBar) playerParts {
     stack.SetTransitionType(.Crossfade)
     stack.SetHexpand(true)
     stack.SetVexpand(true)
-    const failed = sinty.NewStatusPage("video-x-generic", i18n.Tr("Can't Play This Video"), "")
+    const failed = sinty.NewStatusPage("video-x-generic", Tr("Can't Play This Video"), "")
     const again = newErrorButton()
     failed.SetChild(.Some(again.AsWidget()))
     const missing = !player.Paintable().IsSome()
-    const subtitle = if missing { i18n.Tr("Missing video sink. Install gstreamer1.0-gtk4 and restart.") } else { i18n.Tr("Watch movies, shows, and clips") }
+    const subtitle = if missing { Tr("Missing video sink. Install gstreamer1.0-gtk4 and restart.") } else { Tr("Watch movies, shows, and clips") }
     playerParts {
         Stack = stack Hinge = hinge Overlay = overlay Picture = picture OverlayBox = front Controls = clamp
         Elapsed = row.elapsed Remaining = row.remaining Volume = row.volume VolumeScale = volume.scale VolumeValue = volume.value
         Play = row.play Tracks = row.tracks Speed = row.speed SpeedLabel = speedLabel Fullscreen = row.fullscreen
-        ErrorPage = failed ErrorButton = again Welcome = sinty.NewWelcomePage(videosAppId(), i18n.Tr("Videos"), subtitle)
+        ErrorPage = failed ErrorButton = again Welcome = sinty.NewWelcomePage(videosAppId(), Tr("Videos"), subtitle)
     }
 }
 

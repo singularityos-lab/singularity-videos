@@ -28,15 +28,15 @@ methods PlayerWindow {
     fn showShareMenu(self) void {
         const menu = self.App.BubbleContextMenu(self.bubbles.Share)
         const app = self.App
-        menu.AddItem(i18n.Tr("Share…"), "singularity-share-symbolic", fn() void capture(app) { app.RunCommand("share") })
+        menu.AddItem(Tr("Share…"), "singularity-share-symbolic", fn() void capture(app) { app.RunCommand("share") })
         match self.together() {
             Some(session): self.addTogetherItems(menu, session.Hosting())
             None: {
                 if self.shareableUri() != "" {
                     const hosted = self.Clone()
-                    menu.AddItem(i18n.Tr("Watch Together…"), "system-users-symbolic", fn() void capture($hosted) { hosted.startTogether(false) })
+                    menu.AddItem(Tr("Watch Together…"), "system-users-symbolic", fn() void capture($hosted) { hosted.startTogether(false) })
                     const viewing = self.Clone()
-                    menu.AddItem(i18n.Tr("Watch Together to View…"), "system-users-symbolic", fn() void capture($viewing) { viewing.startTogether(true) })
+                    menu.AddItem(Tr("Watch Together to View…"), "system-users-symbolic", fn() void capture($viewing) { viewing.startTogether(true) })
                 }
             }
         }
@@ -46,10 +46,10 @@ methods PlayerWindow {
     fn addTogetherItems(self, menu sinty.ContextMenu, hosting bool) void {
         if hosting {
             const inviting = self.Clone()
-            menu.AddItem(i18n.Tr("Invite More People…"), "system-users-symbolic", fn() void capture($inviting) { inviting.inviteTogether() })
+            menu.AddItem(Tr("Invite More People…"), "system-users-symbolic", fn() void capture($inviting) { inviting.inviteTogether() })
         }
         const stopping = self.Clone()
-        menu.AddItem(i18n.Tr("Stop Watching Together"), "process-stop-symbolic", fn() void capture($stopping) { stopping.stopTogether() })
+        menu.AddItem(Tr("Stop Watching Together"), "process-stop-symbolic", fn() void capture($stopping) { stopping.stopTogether() })
     }
 
     fn showPeopleMenu(self) void {
@@ -178,7 +178,7 @@ methods PlayerWindow {
             state.togetherSerial += 1
             state.togetherSerial
         })
-        self.bubbles.Together.SetLabel(i18n.Tr("Getting the Video…"))
+        self.bubbles.Together.SetLabel(Tr("Getting the Video…"))
         self.bubbles.Together.SetVisible(true)
         const window = self.Clone()
         const asked = session.Clone()
@@ -274,10 +274,10 @@ fn copiedTogether(session Option<services.CollabPlayTogether>) Option<services.C
 fn peopleLabel(session services.CollabPlayTogether) String {
     const people = session.Session.People()
     if people.Len() == 0 {
-        return if session.Hosting() { i18n.Tr("Waiting for People") } else { i18n.Tr("Watching Together") }
+        return if session.Hosting() { Tr("Waiting for People") } else { Tr("Watching Together") }
     }
     var first = ""
     people.Visit(0, fn(name String) void capture(&first) { first = text.Copy(name) })
-    if people.Len() == 1 return i18n.Fill1(i18n.Tr("With %s"), first)
-    i18n.Fill2(i18n.Tr("With %s and %d More"), first, format.I32(people.Len() - 1))
+    if people.Len() == 1 return i18n.Fill1(Tr("With %s"), first)
+    i18n.Fill2(Tr("With %s and %d More"), first, format.I32(people.Len() - 1))
 }

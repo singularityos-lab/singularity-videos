@@ -173,7 +173,7 @@ struct VideoBrowsePage {
             state.levels.Clear()
             state.levels.Push($kept)
         })
-        self.push(NewBrowseLevel(.Some(source.Clone()), "", i18n.Fill1(i18n.Tr("Results for “%s”"), query), query))
+        self.push(NewBrowseLevel(.Some(source.Clone()), "", i18n.Fill1(Tr("Results for “%s”"), query), query))
     }
 
     fn CloseSearch(self) void {
@@ -264,14 +264,14 @@ struct VideoBrowsePage {
         }
         if level.Query != "" {
             if !source.CanSearch() {
-                answer.Call(.Err(sources.NewProblem(.Unsupported, i18n.Tr("This source cannot search"))))
+                answer.Call(.Err(sources.NewProblem(.Unsupported, Tr("This source cannot search"))))
                 return
             }
             source.Search(level.Query, sources.KindVideo(), token, stop, fn(found Result<sources.MediaPage, sources.MediaProblem>) void capture($answer) { answer.Call(found) })
             return
         }
         if !source.CanBrowse() {
-            answer.Call(.Err(sources.NewProblem(.Unsupported, i18n.Tr("This source has no browsable library"))))
+            answer.Call(.Err(sources.NewProblem(.Unsupported, Tr("This source has no browsable library"))))
             return
         }
         source.Browse(level.Node, token, stop, fn(found Result<sources.MediaPage, sources.MediaProblem>) void capture($answer) { answer.Call(found) })
@@ -312,20 +312,20 @@ struct VideoBrowsePage {
 
     fn showEmpty(self, level BrowseLevel, page sources.MediaPage) void {
         if level.Query != "" {
-            self.showStatus("system-search", i18n.Tr("No Results"), i18n.Tr("Try other words."), "", "")
+            self.showStatus("system-search", Tr("No Results"), Tr("Try other words."), "", "")
             return
         }
         if !level.Source.IsSome() {
-            const section = self.showSection("document-open-recent", i18n.Tr("Recent"), i18n.Tr("No videos watched yet."))
-            self.addSectionStep(section, "folder-open", i18n.Tr("Open Video"), i18n.Tr("Play a video from your device"), "open-file")
-            self.addSectionStep(section, "folder-videos", i18n.Tr("Browse Your Videos"), i18n.Tr("See the videos in your Videos folder"), "browse-local")
+            const section = self.showSection("document-open-recent", Tr("Recent"), Tr("No videos watched yet."))
+            self.addSectionStep(section, "folder-open", Tr("Open Video"), Tr("Play a video from your device"), "open-file")
+            self.addSectionStep(section, "folder-videos", Tr("Browse Your Videos"), Tr("See the videos in your Videos folder"), "browse-local")
             return
         }
         if level.Node == "" && level.SourceId() == LocalSourceId() {
-            const notice = if page.Notice != "" { text.Copy(page.Notice) } else { i18n.Tr("Your Videos folder is empty.") }
-            const section = self.showSection("folder-videos", i18n.Tr("Videos"), notice)
-            self.addSectionStep(section, "folder-open", i18n.Tr("Open Video"), i18n.Tr("Play a video from anywhere on your device"), "open-file")
-            self.addSectionStep(section, "folder-videos", i18n.Tr("Open Videos Folder"), i18n.Tr("Add videos to the folder in Files"), "open-folder")
+            const notice = if page.Notice != "" { text.Copy(page.Notice) } else { Tr("Your Videos folder is empty.") }
+            const section = self.showSection("folder-videos", Tr("Videos"), notice)
+            self.addSectionStep(section, "folder-open", Tr("Open Video"), Tr("Play a video from anywhere on your device"), "open-file")
+            self.addSectionStep(section, "folder-videos", Tr("Open Videos Folder"), Tr("Add videos to the folder in Files"), "open-folder")
             return
         }
         if level.Node == "" && page.ActionUri != "" {
@@ -333,22 +333,22 @@ struct VideoBrowsePage {
             const title = cells.Peek<sources.MediaSource, String>(level.Source, "", fn(source sources.MediaSource) String { source.Title() })
             const section = self.showSection("video-x-generic", title, page.Notice)
             const icon = if settings { "applications-engineering" } else { "singularity-account-generic" }
-            const label = if settings { i18n.Tr("Open Settings") } else { i18n.Tr("Open Online Accounts") }
-            const hint = if settings { i18n.Tr("Change the settings of Videos") } else { i18n.Tr("Add an account and switch on Videos") }
+            const label = if settings { Tr("Open Settings") } else { Tr("Open Online Accounts") }
+            const hint = if settings { Tr("Change the settings of Videos") } else { Tr("Add an account and switch on Videos") }
             self.addSectionStep(section, icon, label, hint, page.ActionUri)
             return
         }
-        self.showStatus("folder-videos", i18n.Tr("Nothing Here"), page.Notice, page.ActionLabel, page.ActionUri)
+        self.showStatus("folder-videos", Tr("Nothing Here"), page.Notice, page.ActionLabel, page.ActionUri)
     }
 
     fn showProblem(self, problem sources.MediaProblem) void {
         match problem.Kind {
             Cancelled: {}
-            NeedsAccount: self.showStatus("dialog-password", i18n.Tr("Sign-In Needed"), problem.Message, i18n.Tr("Online Accounts"), "settings:accounts")
-            AuthFailed: self.showStatus("dialog-password", i18n.Tr("Sign-In Needed"), problem.Message, i18n.Tr("Online Accounts"), "settings:accounts")
-            NotConfigured: self.showStatus("applications-engineering", i18n.Tr("Setup Needed"), problem.Message, i18n.Tr("Settings"), "settings:app")
-            RateLimited: self.showStatus("dialog-warning", i18n.Tr("Too Many Requests"), problem.Message, i18n.Tr("Try Again"), "retry")
-            _: self.showStatus("network-error", i18n.Tr("Could Not Load"), problem.Message, i18n.Tr("Try Again"), "retry")
+            NeedsAccount: self.showStatus("dialog-password", Tr("Sign-In Needed"), problem.Message, Tr("Online Accounts"), "settings:accounts")
+            AuthFailed: self.showStatus("dialog-password", Tr("Sign-In Needed"), problem.Message, Tr("Online Accounts"), "settings:accounts")
+            NotConfigured: self.showStatus("applications-engineering", Tr("Setup Needed"), problem.Message, Tr("Settings"), "settings:app")
+            RateLimited: self.showStatus("dialog-warning", Tr("Too Many Requests"), problem.Message, Tr("Try Again"), "retry")
+            _: self.showStatus("network-error", Tr("Could Not Load"), problem.Message, Tr("Try Again"), "retry")
         }
     }
 
@@ -475,18 +475,18 @@ struct VideoBrowsePage {
         if item.Playable {
             const page = self.Clone()
             const played = item.Clone()
-            menu.AddItem(i18n.Tr("Play"), "media-playback-start-symbolic", fn() void capture($page, $played) { page.activate(played) })
+            menu.AddItem(Tr("Play"), "media-playback-start-symbolic", fn() void capture($page, $played) { page.activate(played) })
         }
         if item.Browsable {
             const page = self.Clone()
             const opened = item.Clone()
-            menu.AddItem(i18n.Tr("Open"), "go-next-symbolic", fn() void capture($page, $opened) { page.activate(opened) })
+            menu.AddItem(Tr("Open"), "go-next-symbolic", fn() void capture($page, $opened) { page.activate(opened) })
         }
         if item.ExternalUrl != "" {
             menu.AddSeparator()
             const events = self.Events.Clone()
             const address = text.Copy(item.ExternalUrl)
-            const label = if item.ExternalLabel != "" { text.Copy(item.ExternalLabel) } else { i18n.Tr("Open in Browser") }
+            const label = if item.ExternalLabel != "" { text.Copy(item.ExternalLabel) } else { Tr("Open in Browser") }
             menu.AddItem(label, "web-browser-symbolic", fn() void capture($events, $address) { events.Emit(.OpenUri(uri = text.Copy(address))) })
         }
         menu.Popup()
@@ -545,8 +545,8 @@ fn countLabel(level BrowseLevel) String {
         discard index
         if item.Playable { videos += 1 }
     })
-    if videos == level.Items.Len() return i18n.Fill1(i18n.TrN("%d video", "%d videos", total), format.I32(total))
-    i18n.Fill1(i18n.TrN("%d item", "%d items", total), format.I32(total))
+    if videos == level.Items.Len() return i18n.Fill1(TrN("%d video", "%d videos", total), format.I32(total))
+    i18n.Fill1(TrN("%d item", "%d items", total), format.I32(total))
 }
 
 fn optionalText(value String) sinty.Variant {
@@ -594,7 +594,7 @@ fn tilePicture(item sources.MediaItem) sit.Overlay {
     })
     const live = item.Extra("live") == "true"
     if item.DurationMs > 0 || live {
-        const badge = sit.NewLabel(if live { i18n.Tr("Live") } else { item.DisplayDuration() })
+        const badge = sit.NewLabel(if live { Tr("Live") } else { item.DisplayDuration() })
         badge.AddCssClass("videos-duration")
         badge.AddCssClass("numeric")
         badge.SetHalign(.End)
@@ -629,7 +629,7 @@ fn newBrowseHeader() browseHeader {
     sinty.ApplyViewEdge(header)
     const back = sit.NewButtonFromIconName("go-previous-symbolic")
     back.AddCssClass("flat")
-    back.SetTooltipText(i18n.Tr("Back (Alt+Left)"))
+    back.SetTooltipText(Tr("Back (Alt+Left)"))
     back.SetValign(.Center)
     header.Append(back)
     const titles = sit.NewBox(.Vertical, 2)

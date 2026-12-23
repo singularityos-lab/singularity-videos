@@ -148,7 +148,7 @@ struct TrimView {
         trim.ProbeClip(uri, $fn(result Result<trim.EditClip, String>) void capture($page, uri, first) {
             match result {
                 Ok(clip): page.addClip(clip, first)
-                Err(problem): page.LoadFailed.Emit(i18n.Fill2(i18n.Tr("Can't open %s: %s"), uriBasename(uri), problem))
+                Err(problem): page.LoadFailed.Emit(i18n.Fill2(Tr("Can't open %s: %s"), uriBasename(uri), problem))
             }
             page.probeNext(false)
         })
@@ -294,7 +294,7 @@ struct TrimView {
         const root = self.Root.GetRoot() else { return }
         const window = root.AsWindow() else { return }
         const page = self.Clone()
-        chooseMediaFiles(window, i18n.Tr("Add Clips"), i18n.Tr("Add"), fn(uri String) void capture($page) { page.AddFile(uri) })
+        chooseMediaFiles(window, Tr("Add Clips"), Tr("Add"), fn(uri String) void capture($page) { page.AddFile(uri) })
     }
 
     fn Stop(self) void {
@@ -587,7 +587,7 @@ struct TrimView {
     fn updatePlayIcon(self) void {
         const playing = self.playing()
         self.parts.PlayButton.SetIconName(if playing { "media-playback-pause-symbolic" } else { "media-playback-start-symbolic" })
-        self.parts.PlayButton.SetTooltipText(if playing { i18n.Tr("Pause (Space)") } else { i18n.Tr("Play (Space)") })
+        self.parts.PlayButton.SetTooltipText(if playing { Tr("Pause (Space)") } else { Tr("Play (Space)") })
     }
 
     fn syncLabels(self) void {
@@ -601,11 +601,11 @@ struct TrimView {
             return
         }
         const name = clip.DisplayName()
-        self.parts.ClipLabel.SetLabel(if count > 1 { i18n.Fill3(i18n.Tr("Clip %d of %d: %s"), format.I32(index + 1), format.I32(count), name) } else { name })
-        self.parts.LengthLabel.SetLabel(i18n.Fill1(i18n.Tr("Result %s"), trim.FormatTimecode(self.Edits.OutputDuration())))
+        self.parts.ClipLabel.SetLabel(if count > 1 { i18n.Fill3(Tr("Clip %d of %d: %s"), format.I32(index + 1), format.I32(count), name) } else { name })
+        self.parts.LengthLabel.SetLabel(i18n.Fill1(Tr("Result %s"), trim.FormatTimecode(self.Edits.OutputDuration())))
         const position = self.position()
         self.parts.Timecode.SetLabel(trim.FormatTimecode(position))
-        self.parts.FrameLabel.SetLabel(i18n.Fill1(i18n.Tr("Frame %lld"), format.I64(clip.FrameAt(position))))
+        self.parts.FrameLabel.SetLabel(i18n.Fill1(Tr("Frame %lld"), format.I64(clip.FrameAt(position))))
     }
 
     fn syncTools(self) void {
@@ -719,16 +719,16 @@ fn localUri(portable String) String {
 fn aspectMenu() sit.Menu {
     const menu = sit.NewMenu()
     const ratios = sit.NewMenu()
-    addRatio(ratios, i18n.Tr("Free"), "free")
-    addRatio(ratios, i18n.Tr("Original"), "original")
-    addRatio(ratios, i18n.Tr("Widescreen 16:9"), "16:9")
-    addRatio(ratios, i18n.Tr("Standard 4:3"), "4:3")
-    addRatio(ratios, i18n.Tr("Square 1:1"), "1:1")
-    addRatio(ratios, i18n.Tr("Portrait 4:5"), "4:5")
-    addRatio(ratios, i18n.Tr("Vertical 9:16"), "9:16")
+    addRatio(ratios, Tr("Free"), "free")
+    addRatio(ratios, Tr("Original"), "original")
+    addRatio(ratios, Tr("Widescreen 16:9"), "16:9")
+    addRatio(ratios, Tr("Standard 4:3"), "4:3")
+    addRatio(ratios, Tr("Square 1:1"), "1:1")
+    addRatio(ratios, Tr("Portrait 4:5"), "4:5")
+    addRatio(ratios, Tr("Vertical 9:16"), "9:16")
     menu.AppendSection(.None, ratios)
     const reset = sit.NewMenu()
-    addRatio(reset, i18n.Tr("Reset Crop"), "reset")
+    addRatio(reset, Tr("Reset Crop"), "reset")
     menu.AppendSection(.None, reset)
     menu
 }
@@ -764,11 +764,11 @@ fn newViewerStrip() viewerStrip {
     const bar = sinty.NewControlStrip(6, 6)
     bar.Box.AddCssClass("videos-trim-strip")
     const nav = bar.AddGroup()
-    const start = bar.AddIconButton("media-skip-backward-symbolic", i18n.Tr("Clip Start (Home)"), .Some(nav))
-    const back = bar.AddIconButton("media-seek-backward-symbolic", i18n.Tr("Previous Frame (Left)"), .Some(nav))
-    const play = bar.AddIconButton("media-playback-start-symbolic", i18n.Tr("Play (Space)"), .Some(nav))
-    const next = bar.AddIconButton("media-seek-forward-symbolic", i18n.Tr("Next Frame (Right)"), .Some(nav))
-    const end = bar.AddIconButton("media-skip-forward-symbolic", i18n.Tr("Clip End (End)"), .Some(nav))
+    const start = bar.AddIconButton("media-skip-backward-symbolic", Tr("Clip Start (Home)"), .Some(nav))
+    const back = bar.AddIconButton("media-seek-backward-symbolic", Tr("Previous Frame (Left)"), .Some(nav))
+    const play = bar.AddIconButton("media-playback-start-symbolic", Tr("Play (Space)"), .Some(nav))
+    const next = bar.AddIconButton("media-seek-forward-symbolic", Tr("Next Frame (Right)"), .Some(nav))
+    const end = bar.AddIconButton("media-skip-forward-symbolic", Tr("Clip End (End)"), .Some(nav))
     const timecode = bar.AddNumericLabel()
     timecode.SetLabel(trim.FormatTimecode(0))
     timecode.AddCssClass("videos-trim-timecode")
@@ -776,21 +776,21 @@ fn newViewerStrip() viewerStrip {
     frameLabel.AddCssClass("dim-label")
     bar.AddSeparator()
     const range = bar.AddGroup()
-    const from = bar.AddIconButton("videos-trim-start-symbolic", i18n.Tr("Start Here ([)"), .Some(range))
-    const to = bar.AddIconButton("videos-trim-end-symbolic", i18n.Tr("End Here (])"), .Some(range))
+    const from = bar.AddIconButton("videos-trim-start-symbolic", Tr("Start Here ([)"), .Some(range))
+    const to = bar.AddIconButton("videos-trim-end-symbolic", Tr("End Here (])"), .Some(range))
     bar.AddSeparator()
     const marks = bar.AddGroup()
-    const markIn = bar.AddIconButton("videos-mark-in-symbolic", i18n.Tr("Mark In (I)"), .Some(marks))
-    const markOut = bar.AddIconButton("videos-mark-out-symbolic", i18n.Tr("Mark Out (O)"), .Some(marks))
-    const cut = bar.AddIconButton("edit-cut-symbolic", i18n.Tr("Cut Selection (Delete)"), .Some(marks))
-    const restore = bar.AddIconButton("videos-restore-cut-symbolic", i18n.Tr("Restore Removed Part"), .Some(marks))
+    const markIn = bar.AddIconButton("videos-mark-in-symbolic", Tr("Mark In (I)"), .Some(marks))
+    const markOut = bar.AddIconButton("videos-mark-out-symbolic", Tr("Mark Out (O)"), .Some(marks))
+    const cut = bar.AddIconButton("edit-cut-symbolic", Tr("Cut Selection (Delete)"), .Some(marks))
+    const restore = bar.AddIconButton("videos-restore-cut-symbolic", Tr("Restore Removed Part"), .Some(marks))
     bar.AddSpacer()
     const frame = bar.AddGroup()
-    const crop = bar.AddIconToggle("singularity-markup-crop-symbolic", i18n.Tr("Crop (C)"), .Some(frame))
-    const aspect = bar.AddIconMenu("videos-aspect-ratio-symbolic", i18n.Tr("Crop Ratio"), aspectMenu(), .Some(frame))
+    const crop = bar.AddIconToggle("singularity-markup-crop-symbolic", Tr("Crop (C)"), .Some(frame))
+    const aspect = bar.AddIconMenu("videos-aspect-ratio-symbolic", Tr("Crop Ratio"), aspectMenu(), .Some(frame))
     aspect.MenuButtonSetDirection(.Up)
-    const left = bar.AddIconButton("object-rotate-left-symbolic", i18n.Tr("Rotate Left"), .Some(frame))
-    const right = bar.AddIconButton("object-rotate-right-symbolic", i18n.Tr("Rotate Right"), .Some(frame))
+    const left = bar.AddIconButton("object-rotate-left-symbolic", Tr("Rotate Left"), .Some(frame))
+    const right = bar.AddIconButton("object-rotate-right-symbolic", Tr("Rotate Right"), .Some(frame))
     viewerStrip {
         Root = bar.Box Play = play Timecode = timecode Frame = frameLabel MarkIn = markIn MarkOut = markOut Cut = cut Restore = restore
         Crop = crop Start = start Back = back Next = next End = end From = from To = to Left = left Right = right
@@ -820,10 +820,10 @@ fn newClipStrip() clipStrip {
     length.AddCssClass("dim-label")
     bar.AddSeparator()
     const clips = bar.AddGroup()
-    const add = bar.AddIconButton("list-add-symbolic", i18n.Tr("Add Clips"), .Some(clips))
-    const earlier = bar.AddIconButton("go-previous-symbolic", i18n.Tr("Move Clip Earlier"), .Some(clips))
-    const later = bar.AddIconButton("go-next-symbolic", i18n.Tr("Move Clip Later"), .Some(clips))
-    const remove = bar.AddIconButton("user-trash-symbolic", i18n.Tr("Remove Clip"), .Some(clips))
+    const add = bar.AddIconButton("list-add-symbolic", Tr("Add Clips"), .Some(clips))
+    const earlier = bar.AddIconButton("go-previous-symbolic", Tr("Move Clip Earlier"), .Some(clips))
+    const later = bar.AddIconButton("go-next-symbolic", Tr("Move Clip Later"), .Some(clips))
+    const remove = bar.AddIconButton("user-trash-symbolic", Tr("Remove Clip"), .Some(clips))
     clipStrip { Root = bar.Box Clip = clip Length = length Add = add Earlier = earlier Later = later Remove = remove }
 }
 

@@ -220,7 +220,7 @@ struct PlayerWindow {
         const uri = self.uri()
         if uri == "" || !self.OnPlayer() {
             const window = self.Clone()
-            chooseMedia(self.App.Window, i18n.Tr("Choose a Video to Trim"), i18n.Tr("Trim"), fn(picked String) void capture($window) { window.startTrim(picked) })
+            chooseMedia(self.App.Window, Tr("Choose a Video to Trim"), Tr("Trim"), fn(picked String) void capture($window) { window.startTrim(picked) })
             return
         }
         self.startTrim(uri)
@@ -230,7 +230,7 @@ struct PlayerWindow {
         if self.Playing() { self.togglePlay() }
         const page = self.ensureTrim()
         page.OpenFile(uri)
-        self.App.SetTitle(i18n.Tr("Trim"))
+        self.App.SetTitle(Tr("Trim"))
         const window = self.App.Window
         const small = window.GetWidth() < 1100 || window.GetHeight() < 740
         if small && !window.IsFullscreen() && !window.IsMaximized() {
@@ -250,7 +250,7 @@ struct PlayerWindow {
             return
         }
         page.Stop()
-        const dialog = sinty.NewConfirmDialog(self.App.Window, i18n.Tr("Discard Trim Edits?"), "", i18n.Tr("Cuts, crop and clip changes are not exported."), i18n.Tr("Discard"), .Destructive)
+        const dialog = sinty.NewConfirmDialog(self.App.Window, Tr("Discard Trim Edits?"), "", Tr("Cuts, crop and clip changes are not exported."), Tr("Discard"), .Destructive)
         const window = self.Clone()
         dialog.OnResponse(fn(response sinty.ConfirmResponse) void capture($window) {
             match response {
@@ -266,7 +266,7 @@ struct PlayerWindow {
             Some(page): page.Stop()
             None: {}
         }
-        self.App.SetTitle(i18n.Tr("Videos"))
+        self.App.SetTitle(Tr("Videos"))
         self.parts.Stack.SetVisibleChildName(if self.uri() != "" { "player" } else { self.restPage() })
     }
 
@@ -283,7 +283,7 @@ struct PlayerWindow {
             edited.SetModified(false)
             const player = window.Clone()
             const saved = text.Copy(path)
-            window.App.AddActionToast(i18n.Fill1(i18n.Tr("Saved %s"), gio.PathBasename(path)), i18n.Tr("Play"), 5, fn() void capture($player, $saved) {
+            window.App.AddActionToast(i18n.Fill1(Tr("Saved %s"), gio.PathBasename(path)), Tr("Play"), 5, fn() void capture($player, $saved) {
                 player.leaveTrim()
                 player.OpenUri(gio.LocalFileUri(saved))
             })
@@ -305,13 +305,13 @@ struct PlayerWindow {
 
     fn OpenFileDialog(self) void {
         const window = self.Clone()
-        chooseMedia(self.App.Window, i18n.Tr("Open Video"), i18n.Tr("Open"), fn(uri String) void capture($window) { window.OpenUri(uri) })
+        chooseMedia(self.App.Window, Tr("Open Video"), Tr("Open"), fn(uri String) void capture($window) { window.OpenUri(uri) })
     }
 
     fn openAddressDialog(self) void {
-        const dialog = sinty.NewConfirmDialog(self.App.Window, i18n.Tr("Open Address"), "", i18n.Tr("Paste a link to a YouTube or PeerTube video, or to a video file."), i18n.Tr("Open"), .Suggested)
+        const dialog = sinty.NewConfirmDialog(self.App.Window, Tr("Open Address"), "", Tr("Paste a link to a YouTube or PeerTube video, or to a video file."), Tr("Open"), .Suggested)
         const group = sinty.NewPreferencesGroup("")
-        const entry = sinty.NewEntryRow(i18n.Tr("Address"), "")
+        const entry = sinty.NewEntryRow(Tr("Address"), "")
         group.AddRow(entry.Row)
         dialog.CustomArea().Append(group.Root)
         dialog.SetPrimarySensitive(false)
@@ -404,7 +404,7 @@ struct PlayerWindow {
             }
             cells.Look<sinty.NoteRef>(added, fn(kept sinty.NoteRef) void capture(window) {
                 const id = text.Copy(kept.Id)
-                window.App.AddActionToast(sinty.NoteAddedMessage(kept, i18n.Tr("Moment")), i18n.Tr("Open Notes"), 5, fn() void capture($id) {
+                window.App.AddActionToast(sinty.NoteAddedMessage(kept, Tr("Moment")), Tr("Open Notes"), 5, fn() void capture($id) {
                     sinty.CallCapability(sinty.ContractNotes(), "Show", sinty.VariantTuple1(sinty.VariantText(id)), fn(answer Option<sinty.Variant>, failure String) void {
                         discard answer
                         if failure != "" { sit.Warning("videos", failure) }
@@ -518,7 +518,7 @@ struct PlayerWindow {
         const full = self.App.Window.IsFullscreen()
         self.setCommandState("fullscreen", gvariant.Bool(full))
         self.parts.Fullscreen.SetIconName(if full { "view-restore-symbolic" } else { "view-fullscreen-symbolic" })
-        self.parts.Fullscreen.SetTooltipText(if full { i18n.Tr("Leave Fullscreen") } else { i18n.Tr("Fullscreen") })
+        self.parts.Fullscreen.SetTooltipText(if full { Tr("Leave Fullscreen") } else { Tr("Fullscreen") })
         self.poke()
     }
 
@@ -534,7 +534,7 @@ struct PlayerWindow {
             AddressFailed(uri): {
                 const host = self.Library.Host.Clone()
                 const address = text.Copy(uri)
-                self.App.AddActionToast(i18n.Tr("Videos cannot play this address"), i18n.Tr("Open in Browser"), 5, fn() void capture($host, $address) { host.OpenExternal(address) })
+                self.App.AddActionToast(Tr("Videos cannot play this address"), Tr("Open in Browser"), 5, fn() void capture($host, $address) { host.OpenExternal(address) })
             }
             HomeLoaded: self.homeLoaded()
         }
@@ -735,20 +735,20 @@ fn onPlayerPress(button sit.Button, window PlayerWindow, $run fn(PlayerWindow) v
 }
 
 fn addPlayerBubbles(app sinty.AppWindow, host sinty.AppHost) playerBubbles {
-    const sidebar = app.AddBubbleIcon("sidebar-show-symbolic", i18n.Tr("Sidebar (F9)"), fn() void {})
-    const back = app.AddBubbleIcon("go-previous-symbolic", i18n.Tr("Back to Library"), fn() void {})
+    const sidebar = app.AddBubbleIcon("sidebar-show-symbolic", Tr("Sidebar (F9)"), fn() void {})
+    const back = app.AddBubbleIcon("go-previous-symbolic", Tr("Back to Library"), fn() void {})
     back.SetVisible(false)
-    const opener = app.AddBubbleIcon("document-open-symbolic", i18n.Tr("Open Video"), fn() void {})
-    const trim = app.AddBubbleIcon("edit-cut-symbolic", i18n.Tr("Trim"), fn() void {})
-    const share = app.AddBubbleIcon("singularity-share-symbolic", i18n.Tr("Share"), fn() void {})
-    const done = app.AddBubbleIcon("go-previous-symbolic", i18n.Tr("Close Trim"), fn() void {})
+    const opener = app.AddBubbleIcon("document-open-symbolic", Tr("Open Video"), fn() void {})
+    const trim = app.AddBubbleIcon("edit-cut-symbolic", Tr("Trim"), fn() void {})
+    const share = app.AddBubbleIcon("singularity-share-symbolic", Tr("Share"), fn() void {})
+    const done = app.AddBubbleIcon("go-previous-symbolic", Tr("Close Trim"), fn() void {})
     done.SetVisible(false)
-    const export = app.AddBubbleSuggested(i18n.Tr("Export…"), host.Emitter(), ExportTrimCode())
+    const export = app.AddBubbleSuggested(Tr("Export…"), host.Emitter(), ExportTrimCode())
     export.SetVisible(false)
-    const browser = app.AddBubbleIcon("web-browser-symbolic", i18n.Tr("Open in Browser"), fn() void {})
+    const browser = app.AddBubbleIcon("web-browser-symbolic", Tr("Open in Browser"), fn() void {})
     browser.SetVisible(false)
     const together = app.AddBubbleLabel("", false)
-    together.SetTooltipText(i18n.Tr("People Watching"))
+    together.SetTooltipText(Tr("People Watching"))
     together.SetVisible(false)
     playerBubbles {
         Sidebar = sidebar Back = back Open = opener Trim = trim Share = share TrimDone = done TrimExport = export Browser = browser
@@ -782,13 +782,13 @@ fn connectBubbles(window PlayerWindow) void {
 fn fillWelcome(window PlayerWindow) void {
     const page = window.parts.Welcome
     const opened = window.Clone()
-    page.AddAction("folder-open", i18n.Tr("Open Video"), i18n.Tr("Open a video or audio file from your device"), fn() void capture($opened) { opened.OpenFileDialog() })
+    page.AddAction("folder-open", Tr("Open Video"), Tr("Open a video or audio file from your device"), fn() void capture($opened) { opened.OpenFileDialog() })
     const trimmed = window.Clone()
-    page.AddAction("video-trim", i18n.Tr("Trim a Video"), i18n.Tr("Cut, crop and join clips, then export them for the web"), fn() void capture($trimmed) { trimmed.EnterTrim() })
+    page.AddAction("video-trim", Tr("Trim a Video"), Tr("Cut, crop and join clips, then export them for the web"), fn() void capture($trimmed) { trimmed.EnterTrim() })
     const addressed = window.Clone()
-    page.AddAction("singularity-share-link", i18n.Tr("Open Address"), i18n.Tr("Play a YouTube or PeerTube link, or a video on the web"), fn() void capture($addressed) { addressed.openAddressDialog() })
+    page.AddAction("singularity-share-link", Tr("Open Address"), Tr("Play a YouTube or PeerTube link, or a video on the web"), fn() void capture($addressed) { addressed.openAddressDialog() })
     const accounts = window.Library.Clone()
-    page.AddAction("singularity-account-generic", i18n.Tr("Add a Video Service"), i18n.Tr("Connect YouTube, Jellyfin or Nextcloud in Online Accounts"), fn() void capture($accounts) { accounts.OpenUri("settings:accounts") })
+    page.AddAction("singularity-account-generic", Tr("Add a Video Service"), Tr("Connect YouTube, Jellyfin or Nextcloud in Online Accounts"), fn() void capture($accounts) { accounts.OpenUri("settings:accounts") })
 }
 
 fn connectControls(window PlayerWindow) void {
@@ -802,7 +802,7 @@ fn connectControls(window PlayerWindow) void {
             state.showRemaining = !state.showRemaining
             state.showRemaining
         })
-        player.parts.Remaining.SetTooltipText(if remaining { i18n.Tr("Show Total Time") } else { i18n.Tr("Show Remaining Time") })
+        player.parts.Remaining.SetTooltipText(if remaining { Tr("Show Total Time") } else { Tr("Show Remaining Time") })
         player.updatePosition()
     })
     const volumed = window.Clone()
@@ -913,7 +913,7 @@ fn connectWindow(window PlayerWindow) void {
 
 /// Makes the window; the caller shows it.
 fn NewPlayerWindow(host sinty.AppHost) PlayerWindow {
-    const app = host.NewWindow(i18n.Tr("Videos"), 960, 540)
+    const app = host.NewWindow(Tr("Videos"), 960, 540)
     app.Window.AddCssClass("videos-window")
     const player = NewGstPlayer()
     const seek = NewSeekBar()
