@@ -8,6 +8,7 @@ import std.format
 import std.json
 import std.text
 import texts
+import videohistory
 
 fn controlNames() texts.List { texts.Split("play,pause,toggle,stop,seek,skip", 44) }
 
@@ -47,7 +48,7 @@ fn statusJson(window PlayerWindow) String {
     var fields = texts.NewList()
     fields.Append("\"loaded\":" + boolJson(status.Loaded))
     if status.Loaded {
-        const title = if status.Title == "" && status.Uri != "" { withoutExtension(uriBasename(status.Uri)) } else { status.Title + "" }
+        const title = if status.Title == "" && status.Uri != "" { videohistory.WithoutExtension(videohistory.UriBasename(status.Uri)) } else { status.Title + "" }
         fields.Append("\"uri\":" + texts.JSONText(status.Uri))
         fields.Append("\"title\":" + texts.JSONText(title))
         fields.Append("\"playing\":" + boolJson(status.Playing))
@@ -190,7 +191,7 @@ fn answerHistory(holder WindowHolder, call sinty.AgentCall) void {
     const limit = num.IntOf(sinty.AgentNumber(&arguments, "limit", defaultHistoryLimit(), 1, 200))
     discard holder.Ensure()
     var videos = texts.NewList()
-    NewVideoHistory().Recent(limit).Each(fn(index i32, entry HistoryEntry) void capture(&videos) {
+    videohistory.NewVideoHistory().Recent(limit).Each(fn(index i32, entry videohistory.HistoryEntry) void capture(&videos) {
         discard index
         videos.Append("{\"title\":" + texts.JSONText(entry.Title()) + ",\"uri\":" + texts.JSONText(entry.Uri) + ",\"position\":" + secondsJson(entry.Position) +
             ",\"duration\":" + secondsJson(entry.Duration) + ",\"resumable\":" + boolJson(entry.Resumable()) + "}")

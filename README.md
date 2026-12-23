@@ -9,12 +9,9 @@ Video player for the Singularity Desktop.
 ## Requirements
 
 - [Meson](https://mesonbuild.com/) >= 0.59
-- [Vala](https://vala.dev/) compiler
-- [Vetro](https://github.com/singularityos-lab/vetro/) compiler
-- GTK4, libgee-0.8, gstreamer-1.0, gstreamer-video-1.0, gstreamer-app-1.0,
-  gstreamer-pbutils-1.0
-- Optional: gst-editing-services-1.0
-- [libsingularity](https://github.com/singularityos-lab/libsingularity)
+- The Foundation compiler
+- GStreamer 1.x with the base and good plugins, at run time
+- Optional, at run time: GStreamer Editing Services
 
 ## Trim mode
 
@@ -30,9 +27,8 @@ plays, from Trim Video in the Edit menu, from the start screen, or with
 Trim mode only needs GStreamer and asks it at run time which elements exist.
 
 - **Export backends.** The plain GStreamer pipeline backend is always built.
-  With GStreamer Editing Services installed at build time
-  (`-Dges=enabled`, default `auto`) the GES backend is built as well and is
-  preferred when its `nlecomposition` element is present at run time.
+  The GStreamer Editing Services backend is preferred when the library and its
+  `nlecomposition` element are present at run time.
 - **Encoders.** Each format is offered only when a video encoder, an audio
   encoder and a muxer are installed. The defaults are tried in order:
   `x264enc`, `openh264enc` for H.264; `fdkaacenc`, `voaacenc`, `avenc_aac`

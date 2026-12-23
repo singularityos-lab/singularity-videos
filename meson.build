@@ -148,6 +148,31 @@ if not get_option('legacy_vala')
   )
 endif
 
+foundation_videos_recent = get_option('foundation_videos_recent')
+
+if not get_option('legacy_vala') and foundation_videos_recent == ''
+  videos_recent_bundle = custom_target('videos_recent-bundle',
+    output: 'videos_recent-bundle',
+    command: [find_program('foundationc'), 'build-library', meson.current_source_dir() / 'videos-recent',
+              '--backend', 'llvm', '--kind', 'shared', '-o', '@OUTPUT@'],
+    build_always_stale: true
+  )
+  custom_target('videos_recent-module',
+    input: videos_recent_bundle,
+    output: 'libvideos-recent.so',
+    command: ['cp', '@INPUT@' / 'lib' / 'libvideos-recent.so', '@OUTPUT@'],
+    build_by_default: true,
+    install: true,
+    install_dir: get_option('libdir') / 'singularity' / 'plugins' / 'videos-recent'
+  )
+elif not get_option('legacy_vala')
+  install_data(foundation_videos_recent,
+    rename: 'libvideos-recent.so',
+    install_mode: 'rwxr-xr-x',
+    install_dir: get_option('libdir') / 'singularity' / 'plugins' / 'videos-recent'
+  )
+endif
+
 install_data('plugin/videos-recent.plugin',
   install_dir: get_option('libdir') / 'singularity' / 'plugins' / 'videos-recent'
 )

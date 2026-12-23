@@ -13,6 +13,7 @@ import sit.gio as gio
 import std.format
 import std.text
 import texts
+import videohistory
 
 /// The code the export button of the trim page sends to the application.
 fn ExportTrimCode() u64 { 1 }
@@ -348,10 +349,10 @@ struct PlayerWindow {
 
     /// Goes on with the last video that was not finished, or asks for one.
     fn ResumeLast(self) void {
-        const recent = NewVideoHistory().Recent(5)
+        const recent = videohistory.NewVideoHistory().Recent(5)
         var first = ""
         var unfinished = ""
-        recent.Each(fn(index i32, entry HistoryEntry) void capture(&first, &unfinished) {
+        recent.Each(fn(index i32, entry videohistory.HistoryEntry) void capture(&first, &unfinished) {
             if index == 0 { first = text.Copy(entry.Uri) }
             if unfinished == "" && entry.Resumable() { unfinished = text.Copy(entry.Uri) }
         })
@@ -370,7 +371,7 @@ struct PlayerWindow {
             var uris = texts.NewList()
             uris.Append(text.Copy(uri))
             if text.StartsWith(uri, "file://") return .Some(services.ShareContentForFiles(uris))
-            return .Some(services.ShareContentForUris(uris, uriBasename(uri)))
+            return .Some(services.ShareContentForUris(uris, videohistory.UriBasename(uri)))
         }
         if item.ExternalUrl == "" return .None
         var pages = texts.NewList()
@@ -384,7 +385,7 @@ struct PlayerWindow {
         const item = self.streamItem()
         const target = cells.Peek<sources.MediaItem, String>(item, text.Copy(uri), fn(shown sources.MediaItem) String { text.Copy(shown.ExternalUrl) })
         if target == "" || text.StartsWith(target, "videos-source:") { return }
-        const title = cells.Peek<sources.MediaItem, String>(item, uriBasename(uri), fn(shown sources.MediaItem) String { text.Copy(shown.Title) })
+        const title = cells.Peek<sources.MediaItem, String>(item, videohistory.UriBasename(uri), fn(shown sources.MediaItem) String { text.Copy(shown.Title) })
         const seconds = num.IntOf(self.Player.Position() / second())
         const window = self.Clone()
         const picture = self.parts.Picture

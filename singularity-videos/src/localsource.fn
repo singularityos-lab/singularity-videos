@@ -10,6 +10,7 @@ import std.format
 import std.fs
 import std.text
 import texts
+import videohistory
 
 fn LocalSourceId() String { "local" }
 
@@ -35,7 +36,7 @@ fn IsVideoName(name String, contentType String) bool {
     false
 }
 
-fn titleOfFile(name String) String { withoutExtension(name) }
+fn titleOfFile(name String) String { videohistory.WithoutExtension(name) }
 
 /// A folder or a video found on disk.
 struct foundFile implements collections.Cloner<foundFile> {

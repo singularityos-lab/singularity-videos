@@ -9,6 +9,7 @@ import sit.gio as gio
 import std.format
 import std.text
 import texts
+import videohistory
 
 /// What the media controls of the desktop show about the open video; times in nanoseconds.
 struct MprisStatus {
@@ -199,7 +200,7 @@ fn mprisMetadata(status MprisStatus) sinty.Variant {
         return fields.End()
     }
     fields.AddEntry("mpris:trackid", sinty.VariantObjectPath("/dev/sinty/videos/Track/" + format.U32(textHash(status.Uri))))
-    const title = if text.ByteLen(status.Title) > 0 { text.Copy(status.Title) } else { withoutExtension(uriBasename(status.Uri)) }
+    const title = if text.ByteLen(status.Title) > 0 { text.Copy(status.Title) } else { videohistory.WithoutExtension(videohistory.UriBasename(status.Uri)) }
     fields.AddEntry("xesam:title", sinty.VariantText(title))
     fields.AddEntry("xesam:url", sinty.VariantText(status.Uri))
     if status.Duration > 0 { fields.AddEntry("mpris:length", sinty.VariantInt64(status.Duration / 1000)) }

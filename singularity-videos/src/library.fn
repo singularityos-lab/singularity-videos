@@ -12,6 +12,7 @@ import std.concurrent
 import std.format
 import std.text
 import texts
+import videohistory
 
 fn videosAppId() String { "dev.sinty.videos" }
 
@@ -145,7 +146,7 @@ struct VideoLibrary {
     fn RecentItems(self) collections.Vec<sources.MediaItem> {
         var items = collections.NewVec<sources.MediaItem>()
         const registry = self.Registry.Clone()
-        NewVideoHistory().Recent(40).Each(fn(index i32, entry HistoryEntry) void capture(&items, $registry) {
+        videohistory.NewVideoHistory().Recent(40).Each(fn(index i32, entry videohistory.HistoryEntry) void capture(&items, $registry) {
             discard index
             const found = recentItem(entry, registry) else { return }
             items.Push($found)
@@ -161,7 +162,7 @@ struct VideoLibrary {
         }
         if text.StartsWith(uri, "file://") {
             const path = gio.FileUriPath(uri) else { uri + "" }
-            self.Play(sources.NewMediaItem(LocalSourceId(), "file:" + path, .Video, uriBasename(uri)))
+            self.Play(sources.NewMediaItem(LocalSourceId(), "file:" + path, .Video, videohistory.UriBasename(uri)))
             return
         }
         self.askSource(uri, 0)
@@ -334,9 +335,9 @@ struct VideoLibrary {
             self.OpenUri(if playback.Uri != "" { playback.Uri + "" } else { item.ExternalUrl + "" })
             return
         }
-        const key = RemoteKey(item.SourceId, item.Id)
+        const key = videohistory.RemoteKey(item.SourceId, item.Id)
         const start = if playback.StartMs > 0 { playback.StartMs } else { resumeMs(key) }
-        NewVideoHistory().RecordItem(entryOfItem(item, start, item.DurationMs))
+        videohistory.NewVideoHistory().RecordItem(entryOfItem(item, start, item.DurationMs))
         self.showPage("embed")
         self.Embed.ShowPlayer(player, item, playback.Uri, start)
     }
@@ -346,7 +347,7 @@ struct VideoLibrary {
         const item = self.Embed.Item() else { return }
         const state = player.State()
         const ended = state.DurationMs > 0 && state.PositionMs >= state.DurationMs - 15000
-        NewVideoHistory().RecordItem(entryOfItem(item, if ended { 0 } else { state.PositionMs }, state.DurationMs))
+        videohistory.NewVideoHistory().RecordItem(entryOfItem(item, if ended { 0 } else { state.PositionMs }, state.DurationMs))
     }
 
     fn LeaveEmbed(self) void {
@@ -371,7 +372,7 @@ struct VideoLibrary {
 
     /// Plays the video of a source stored under a history key; false when the key is unknown.
     fn OpenHistoryKey(self, key String) bool {
-        const entry = NewVideoHistory().Find(key) else { return false }
+        const entry = videohistory.NewVideoHistory().Find(key) else { return false }
         if !entry.Remote() return false
         if !self.Registry.Find(entry.SourceId).IsSome() {
             self.notice(Tr("Video source unavailable."))
@@ -441,19 +442,19 @@ struct VideoLibrary {
 }
 
 fn resumeMs(key String) i64 {
-    const entry = NewVideoHistory().Find(key) else { return 0 }
+    const entry = videohistory.NewVideoHistory().Find(key) else { return 0 }
     if entry.Resumable() { entry.Position / 1000000 } else { 0 }
 }
 
 /// The history entry of an item of a source; times in milliseconds.
-fn entryOfItem(item sources.MediaItem, positionMs i64, durationMs i64) HistoryEntry {
-    HistoryEntry {
-        Uri = RemoteKey(item.SourceId, item.Id) Position = positionMs * 1000000 Duration = durationMs * 1000000 Played = 0
+fn entryOfItem(item sources.MediaItem, positionMs i64, durationMs i64) videohistory.HistoryEntry {
+    videohistory.HistoryEntry {
+        Uri = videohistory.RemoteKey(item.SourceId, item.Id) Position = positionMs * 1000000 Duration = durationMs * 1000000 Played = 0
         SourceId = text.Copy(item.SourceId) ItemId = text.Copy(item.Id) StoredTitle = text.Copy(item.Title) ImageUrl = text.Copy(item.ImageUrl)
     }
 }
 
-fn recentItem(entry HistoryEntry, registry sources.SourceRegistry) Option<sources.MediaItem> {
+fn recentItem(entry videohistory.HistoryEntry, registry sources.SourceRegistry) Option<sources.MediaItem> {
     var item = if entry.Remote() {
         sources.NewMediaItem(entry.SourceId, entry.ItemId, .Video, entry.Title())
     } else {

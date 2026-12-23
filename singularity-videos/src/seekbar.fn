@@ -5,7 +5,7 @@ import sinty.cells
 import sinty.i18n as i18n
 import sinty.numeric as num
 import sit
-import std.format
+import videohistory
 
 fn trackHeight() f64 { 4.0 }
 
@@ -137,7 +137,7 @@ struct SeekBar {
         drawBar(snapshot, knobX, knobY, knob, knob, white(1.0))
         if active && shown.duration > 0 {
             const at = if shown.dragging { shown.fraction } else { fractionIn(wide, shown.hoverX) }
-            self.drawPreview(snapshot, wide, at, FormatPlayTime(num.LongOfReal(at * sinty.FloatOf(shown.duration))))
+            self.drawPreview(snapshot, wide, at, videohistory.FormatPlayTime(num.LongOfReal(at * sinty.FloatOf(shown.duration))))
         }
     }
 
@@ -198,21 +198,6 @@ fn drawLayout(snapshot sit.Snapshot, $layout sit.Layout, x f64, y f64, color sit
         canvas.MoveTo(x, y)
         shown.Edit(fn(&drawn sit.Layout) void capture(canvas) { sit.ShowLayout(canvas, &drawn) })
     })
-}
-
-/// Formats a duration in nanoseconds as m:ss or h:mm:ss.
-fn FormatPlayTime(duration i64) String {
-    const total = if duration > 0 { duration / 1000000000 } else { 0 }
-    const hours = total / 3600
-    const minutes = total / 60 % 60
-    const seconds = twoDigits(total % 60)
-    if hours > 0 return format.I64(hours) + ":" + twoDigits(minutes) + ":" + seconds
-    format.I64(minutes) + ":" + seconds
-}
-
-fn twoDigits(value i64) String {
-    if value < 10 return "0" + format.I64(value)
-    format.I64(value)
 }
 
 fn NewSeekBar() SeekBar {

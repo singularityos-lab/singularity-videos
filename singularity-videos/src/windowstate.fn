@@ -8,6 +8,7 @@ import sit
 import sit.gio as gio
 import std.text
 import texts
+import videohistory
 
 struct savedWindow {
     data sinty.Variant
@@ -117,8 +118,8 @@ methods PlayerWindow {
     fn restoreItem(self, item sinty.Variant, position i64, duration i64) void {
         const source = item.At(0).Text()
         const id = item.At(1).Text()
-        const key = RemoteKey(source, id)
-        NewVideoHistory().RecordItem(HistoryEntry {
+        const key = videohistory.RemoteKey(source, id)
+        videohistory.NewVideoHistory().RecordItem(videohistory.HistoryEntry {
             Uri = text.Copy(key) Position = position Duration = duration Played = 0 SourceId = source ItemId = id
             StoredTitle = item.At(2).Text() ImageUrl = item.At(3).Text()
         })

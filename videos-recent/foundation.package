@@ -1,0 +1,15 @@
+format foundation.package/v1
+name singularity.plugin.videos_recent
+version 0.1.0
+language 1
+fcs strict
+native_library c
+native_name videos-recent
+target linux
+source src
+dependency sinty 0.1.62 path ../../libsinty-own/repo/sinty
+dependency sinty.i18n 0.1.6 path ../../libsinty-own/repo/i18n
+dependency sinty.shellplugins 0.1.0 path ../../libsinty-own/repo/shellplugins
+dependency sit 1.0.0 path ../../libsinty-own/sit/foundation/sit
+dependency texts ^0.1.15 registry foundation
+dependency videohistory 0.1.0 path ../history

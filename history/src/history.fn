@@ -1,4 +1,4 @@
-package main
+package videohistory
 
 import keyfile
 import sinty
@@ -8,6 +8,7 @@ import sinty.i18n as i18n
 import sit
 import sit.gio as gio
 import std.bytes
+import std.format
 import std.text
 import texts
 
@@ -39,7 +40,7 @@ struct HistoryEntry implements collections.Cloner<HistoryEntry> {
 
     fn Title(self) String {
         if text.ByteLen(self.StoredTitle) > 0 return text.Copy(self.StoredTitle)
-        withoutExtension(uriBasename(self.Uri))
+        WithoutExtension(UriBasename(self.Uri))
     }
 
     /// Whether enough was played, and enough is left, to offer to go on.
@@ -49,13 +50,13 @@ struct HistoryEntry implements collections.Cloner<HistoryEntry> {
 }
 
 /// The name of a file without its last extension.
-fn withoutExtension(name String) String {
+fn WithoutExtension(name String) String {
     const dot = cells.LastIndexOf(name, ".")
     if dot > 0 { cells.Substring(name, 0, dot) } else { text.Copy(name) }
 }
 
 /// The last part of an address, unescaped.
-fn uriBasename(uri String) String {
+fn UriBasename(uri String) String {
     const path = gio.FileUriPath(uri) else {
         const bare = texts.Split(uri, 63).At(0)
         const last = gio.PathBasename(bare)
@@ -196,6 +197,21 @@ fn RemoteKey(sourceId String, itemId String) String {
 
 /// The title of an entry, with the place to go on from when there is one.
 fn HistoryLabel(entry HistoryEntry) String {
-    if entry.Resumable() return i18n.Fill2(Tr("%s, at %s"), entry.Title(), FormatPlayTime(entry.Position))
+    if entry.Resumable() return i18n.Fill2(i18n.TrIn("singularity-videos", "%s, at %s"), entry.Title(), FormatPlayTime(entry.Position))
     entry.Title()
+}
+
+/// A time in nanoseconds as minutes and seconds, with hours when there are any.
+fn FormatPlayTime(duration i64) String {
+    const total = if duration > 0 { duration / 1000000000 } else { 0 }
+    const hours = total / 3600
+    const minutes = total / 60 % 60
+    const seconds = twoDigits(total % 60)
+    if hours > 0 return format.I64(hours) + ":" + twoDigits(minutes) + ":" + seconds
+    format.I64(minutes) + ":" + seconds
+}
+
+fn twoDigits(value i64) String {
+    if value < 10 return "0" + format.I64(value)
+    format.I64(value)
 }

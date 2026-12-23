@@ -1,0 +1,77 @@
+package singularity.plugin.videos_recent
+
+import sinty
+import sinty.i18n
+import sinty.shellplugins as plugins
+import sit
+import std.text
+import texts
+import videohistory
+
+@threadlocal
+var kept Option<plugins.DockContextMenuProvider> = .None
+
+fn menuLimit() i32 { 5 }
+
+fn openVideo(uri String) void {
+    const problem = sinty.LaunchDesktopAppWithUri("dev.sinty.videos.desktop", uri)
+    if problem != "" { sit.Warning("videos-recent", "videos-recent: " + problem) }
+}
+
+/// The videos played last, in the dock menu of Videos.
+fn videosRecentActivate(context plugins.PluginContext) void {
+    const provider = plugins.NewDockContextMenuProvider("videos-recent", fn(menu sinty.ContextMenu, request plugins.DockContextMenuRequest) bool {
+        var id = text.Copy(request.AppId)
+        if text.EndsWith(id, ".desktop") { id = texts.Slice(id, 0, text.ByteLen(id) - 8) }
+        if id != "dev.sinty.videos" return false
+        const recent = videohistory.NewVideoHistory().Recent(menuLimit())
+        if recent.Len() == 0 return false
+        const header = sit.NewLabel(i18n.TrIn("singularity-videos", "Recent Videos"))
+        header.AddCssClass("caption")
+        header.AddCssClass("dim-label")
+        header.SetXalign(0.0)
+        header.SetMarginStart(12)
+        header.SetMarginTop(4)
+        header.SetMarginBottom(2)
+        menu.AddWidget(header)
+        recent.Each(fn(index i32, entry videohistory.HistoryEntry) void capture(menu) {
+            discard index
+            const uri = text.Copy(entry.Uri)
+            const icon = if entry.Resumable() { "media-playback-start-symbolic" } else { "video-x-generic-symbolic" }
+            menu.AddIconItem(videohistory.HistoryLabel(entry), .Some(icon), fn() void capture($uri) { openVideo(uri) })
+        })
+        true
+    })
+    context.AddDockContextMenuProvider(provider)
+    kept.Edit(fn(&held Option<plugins.DockContextMenuProvider>) void capture(provider) { held = .Some(provider.Clone()) })
+}
+
+fn copyProvider(held Option<plugins.DockContextMenuProvider>) Option<plugins.DockContextMenuProvider> {
+    match held {
+        Some(found): .Some(found.Clone())
+        None: .None
+    }
+}
+
+fn videosRecentDeactivate() void {
+    const provider = kept.Edit(fn(&held Option<plugins.DockContextMenuProvider>) Option<plugins.DockContextMenuProvider> {
+        const taken = copyProvider(held)
+        held = .None
+        taken
+    }) else { return }
+    plugins.PluginContextDefault().RemoveDockContextMenuProvider(provider)
+    provider.Close()
+}
+
+extern c fn ModuleAbi() u32 as sinty_module_abi { 1 }
+
+extern c fn PluginEntry() String as singularity_videos_recent_plugin {
+    plugins.NewShellPlugin(plugins.ShellPluginActions {
+        Activate = fn(context plugins.PluginContext) void { videosRecentActivate(context) }
+        Deactivate = fn(context plugins.PluginContext) void {
+            discard context
+            videosRecentDeactivate()
+        }
+        SettingsWidget = plugins.NoSettings
+    }).Handle()
+}

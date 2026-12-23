@@ -12,6 +12,7 @@ import sit.gio as gio
 import std.format
 import std.text
 import texts
+import videohistory
 
 fn skipLength() i64 { 10000000000 }
 
@@ -113,11 +114,11 @@ methods PlayerWindow {
         self.seek.SetDuration(duration)
         if !self.seek.Dragging() {
             self.seek.SetFraction(if duration > 0 { num.Clamp(sinty.FloatOf(position) / sinty.FloatOf(duration), 0.0, 1.0) } else { 0.0 })
-            self.parts.Elapsed.SetLabel(FormatPlayTime(position))
+            self.parts.Elapsed.SetLabel(videohistory.FormatPlayTime(position))
         }
         self.seek.SetBuffered(self.Player.BufferedFraction())
         const remaining = cells.Read<windowState, bool>(self.state, fn(state windowState) bool { state.showRemaining })
-        self.parts.Remaining.SetLabel(if remaining && duration > 0 { "-" + FormatPlayTime(duration - position) } else { FormatPlayTime(duration) })
+        self.parts.Remaining.SetLabel(if remaining && duration > 0 { "-" + videohistory.FormatPlayTime(duration - position) } else { videohistory.FormatPlayTime(duration) })
     }
 
     fn rebuildTracks(self) void {
@@ -154,7 +155,7 @@ methods PlayerWindow {
         const duration = self.Player.Duration()
         if duration <= 0 return
         const target = num.LongOfReal(request.Fraction * sinty.FloatOf(duration))
-        self.parts.Elapsed.SetLabel(FormatPlayTime(target))
+        self.parts.Elapsed.SetLabel(videohistory.FormatPlayTime(target))
         const now = gio.GetMonotonicTime()
         const final = request.Final
         const due = cells.Change<windowState, bool>(self.state, fn(&state windowState) bool capture(now, final) {
@@ -211,13 +212,13 @@ methods PlayerWindow {
     }
 
     fn record(self, position i64, duration i64) void {
-        const history = NewVideoHistory()
+        const history = videohistory.NewVideoHistory()
         const uri = self.uri()
         const item = self.streamItem() else {
             history.Record(uri, position, duration)
             return
         }
-        history.RecordItem(HistoryEntry {
+        history.RecordItem(videohistory.HistoryEntry {
             Uri = uri Position = position Duration = duration Played = 0 SourceId = text.Copy(item.SourceId) ItemId = text.Copy(item.Id)
             StoredTitle = text.Copy(item.Title) ImageUrl = text.Copy(item.ImageUrl)
         })
@@ -284,7 +285,7 @@ methods PlayerWindow {
             if item.SourceId == LocalSourceId() return .None
             .Some(item.Clone())
         })
-        const key = cells.Peek<sources.MediaItem, String>(remote, text.Copy(order.Uri), fn(item sources.MediaItem) String { RemoteKey(item.SourceId, item.Id) })
+        const key = cells.Peek<sources.MediaItem, String>(remote, text.Copy(order.Uri), fn(item sources.MediaItem) String { videohistory.RemoteKey(item.SourceId, item.Id) })
         const stream = text.Copy(order.Uri)
         self.state.Edit(fn(&state windowState) void capture(remote, key, stream) {
             state.streamItem = cells.Peek<sources.MediaItem, Option<sources.MediaItem>>(remote, .None, fn(item sources.MediaItem) Option<sources.MediaItem> { .Some(item.Clone()) })
@@ -300,7 +301,7 @@ methods PlayerWindow {
         self.seek.SetBuffered(-1.0)
         var position i64 = 0
         var duration i64 = 0
-        match NewVideoHistory().Find(key) {
+        match videohistory.NewVideoHistory().Find(key) {
             Some(entry): {
                 if entry.Resumable() { position = entry.Position }
                 duration = entry.Duration

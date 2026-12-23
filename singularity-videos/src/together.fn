@@ -9,6 +9,7 @@ import sit
 import std.format
 import std.text
 import texts
+import videohistory
 
 methods PlayerWindow {
     fn together(self) Option<services.CollabPlayTogether> {
@@ -73,7 +74,7 @@ methods PlayerWindow {
     fn startTogether(self, viewOnly bool) void {
         const uri = self.shareableUri()
         if uri == "" return
-        const name = cells.Peek<sources.MediaItem, String>(self.streamItem(), uriBasename(uri), fn(item sources.MediaItem) String { text.Copy(item.Title) })
+        const name = cells.Peek<sources.MediaItem, String>(self.streamItem(), videohistory.UriBasename(uri), fn(item sources.MediaItem) String { text.Copy(item.Title) })
         const session = services.NewCollabPlayTogether("Video", name, true)
         const problem = session.SetMedia(uri, name)
         if problem != "" {

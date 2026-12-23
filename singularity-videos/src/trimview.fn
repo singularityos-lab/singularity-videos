@@ -12,6 +12,7 @@ import std.format
 import std.text
 import texts
 import trim
+import videohistory
 
 fn thumbnailCount() i32 { 12 }
 
@@ -148,7 +149,7 @@ struct TrimView {
         trim.ProbeClip(uri, $fn(result Result<trim.EditClip, String>) void capture($page, uri, first) {
             match result {
                 Ok(clip): page.addClip(clip, first)
-                Err(problem): page.LoadFailed.Emit(i18n.Fill2(Tr("Can't open %s: %s"), uriBasename(uri), problem))
+                Err(problem): page.LoadFailed.Emit(i18n.Fill2(Tr("Can't open %s: %s"), videohistory.UriBasename(uri), problem))
             }
             page.probeNext(false)
         })
