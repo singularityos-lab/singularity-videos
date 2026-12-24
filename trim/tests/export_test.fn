@@ -64,11 +64,11 @@ fn probed(path String) EditClip {
     }
 }
 
-fn exported(edits EditList, format ExportFormat, quality ExportQuality, name String) String {
+fn exported(edits EditList, chosen ExportFormat, quality ExportQuality, name String) String {
     const path = gio.BuildFilename(workFolder(), name)
     const progress = NewExportProgress()
     const backend = gio.GetenvValue("VIDEOS_TEST_BACKEND") else { "" }
-    const plan = NewExportPlan(edits, format, NewExportPreset(quality), path, ChooseExportBackend(backend))
+    const plan = NewExportPlan(edits, chosen, NewExportPreset(quality), path, ChooseExportBackend(backend))
     const result = RunExport(plan, progress)
     if !result.Complete { print(result.Problem) }
     expect(result.Complete)

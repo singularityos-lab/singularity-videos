@@ -1,6 +1,9 @@
 package main
 
-fn normalized(typed String) String { NormalizeAddress(typed) else { "" } }
+fn normalized(typed String) String {
+    const address = NormalizeAddress(typed) else { return "" }
+    address
+}
 
 test "typed addresses become web or file addresses" {
     expect(normalized(" https://example.org/a.mp4 \n") == "https://example.org/a.mp4")
