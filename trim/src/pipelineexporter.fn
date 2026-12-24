@@ -34,7 +34,7 @@ struct pumpedVideo {
 }
 
 fn missingElement() String {
-    i18n.Tr("A required GStreamer element is missing.")
+    i18n.TrIn("singularity-videos", "A required GStreamer element is missing.")
 }
 
 fn rawVideoCaps(plan ExportPlan) String {
@@ -99,11 +99,11 @@ fn buildEncoder(plan ExportPlan) Result<encoderGraph, String> {
         linked = linked && videoEncoder.Link(muxer)
     }
     linked = linked && sound.Link(soundQueue) && soundQueue.Link(soundConvert) && soundConvert.Link(resample) && resample.Link(soundEncoder) && soundEncoder.Link(muxer) && muxer.Link(file)
-    if !linked return .Err(i18n.Tr("Couldn't build the export pipeline."))
+    if !linked return .Err(i18n.TrIn("singularity-videos", "Couldn't build the export pipeline."))
     const bus = graph.Bus() else { return .Err(missingElement()) }
     if !graph.SetState(.Playing) {
         discard graph.SetState(.Null)
-        return .Err(i18n.Tr("Encoder failed to start."))
+        return .Err(i18n.TrIn("singularity-videos", "Encoder failed to start."))
     }
     .Ok(encoderGraph { graph = $graph video = $video sound = $sound bus = $bus })
 }
@@ -221,7 +221,7 @@ fn waitReady(bus media.Bus, progress ExportProgress) Result<bool, String> {
             None: { waited += shortWait() }
         }
     }
-    .Err(i18n.Tr("Clip took too long to open."))
+    .Err(i18n.TrIn("singularity-videos", "Clip took too long to open."))
 }
 
 /// Moves the pictures of a part into the encoder.
@@ -351,10 +351,10 @@ fn runPart(plan ExportPlan, piece plannedPart, encoder encoderGraph, progress Ex
 
 /// Opens a part and moves it to its start; false when the export was cancelled.
 fn openPart(part partGraph, piece plannedPart, progress ExportProgress) Result<bool, String> {
-    if !part.graph.SetState(.Paused) return .Err(i18n.Tr("Couldn't open the clip."))
+    if !part.graph.SetState(.Paused) return .Err(i18n.TrIn("singularity-videos", "Couldn't open the clip."))
     const ready = waitReady(part.bus, progress) else problem { return .Err(problem) }
     if !ready return .Ok(false)
-    if !part.graph.Seek(1.0, media.SeekFlush() + media.SeekAccurate(), piece.start, piece.end) return .Err(i18n.Tr("Couldn't position the clip."))
+    if !part.graph.Seek(1.0, media.SeekFlush() + media.SeekAccurate(), piece.start, piece.end) return .Err(i18n.TrIn("singularity-videos", "Couldn't position the clip."))
     waitReady(part.bus, progress)
 }
 
@@ -369,8 +369,8 @@ fn waitEncoder(encoder encoderGraph, progress ExportProgress) ExportResult {
 
 /// Decodes the parts one after another into one encoder.
 fn runPipelineExport(plan ExportPlan, progress ExportProgress) ExportResult {
-    if plan.parts.Len() == 0 || plan.Total <= 0 return exportFailed(i18n.Tr("Nothing left to export."))
-    if !plan.encoders.Complete() return exportFailed(i18n.Fill1(i18n.Tr("%s encoders not installed."), plan.format.Label()))
+    if plan.parts.Len() == 0 || plan.Total <= 0 return exportFailed(i18n.TrIn("singularity-videos", "Nothing left to export."))
+    if !plan.encoders.Complete() return exportFailed(i18n.Fill1(i18n.TrIn("singularity-videos", "%s encoders not installed."), plan.format.Label()))
     const encoder = buildEncoder(plan) else problem { return exportFailed(problem) }
     var problem = ""
     var failed = false

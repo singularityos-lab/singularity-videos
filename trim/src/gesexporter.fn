@@ -47,7 +47,7 @@ struct gesEditor {
             added = gesAdd(self.handle, uri.Pointer(), clock(piece.offset), clock(piece.start), clock(piece.length()), native.Pointer(), where)
         }
         if added == 1 return .Err(self.problem())
-        if added == 2 return .Err(i18n.Tr("Couldn't add a clip to the timeline."))
+        if added == 2 return .Err(i18n.TrIn("singularity-videos", "Couldn't add a clip to the timeline."))
         .Ok
     }
 
@@ -70,8 +70,8 @@ struct gesEditor {
             var sound [4]*const u8 = [soundFormat.Pointer(), soundLimits.Pointer(), soundPreset.Pointer(), soundProperties.Pointer()]
             started = gesStart(self.handle, uri.Pointer(), container.Pointer(), pointerCast<*const *const u8>(addressOf(video[0])), pointerCast<*const *const u8>(addressOf(sound[0])))
         }
-        if started == 1 return .Err(i18n.Tr("Couldn't prepare the export."))
-        if started == 2 return .Err(i18n.Tr("Export failed to start."))
+        if started == 1 return .Err(i18n.TrIn("singularity-videos", "Couldn't prepare the export."))
+        if started == 2 return .Err(i18n.TrIn("singularity-videos", "Export failed to start."))
         .Ok
     }
 
@@ -125,14 +125,14 @@ fn videoElementProperties(plan ExportPlan) String {
 
 /// Puts the parts on one timeline and renders it.
 fn runGesExport(plan ExportPlan, progress ExportProgress) ExportResult {
-    if plan.parts.Len() == 0 || plan.Total <= 0 return exportFailed(i18n.Tr("Nothing left to export."))
-    if !plan.encoders.Complete() return exportFailed(i18n.Fill1(i18n.Tr("%s encoders not installed."), plan.format.Label()))
+    if plan.parts.Len() == 0 || plan.Total <= 0 return exportFailed(i18n.TrIn("singularity-videos", "Nothing left to export."))
+    if !plan.encoders.Complete() return exportFailed(i18n.Fill1(i18n.TrIn("singularity-videos", "%s encoders not installed."), plan.format.Label()))
     const videoCaps = texts.NewCText("video/x-raw,width=" + format.I32(plan.width) + ",height=" + format.I32(plan.height) + ",framerate=" + format.I32(plan.rate.Num) + "/" + format.I32(plan.rate.Den) + ",pixel-aspect-ratio=1/1")
     const soundCaps = texts.NewCText("audio/x-raw,rate=48000,channels=2")
     // SAFETY: the texts outlive the call; the editor frees the handle.
     unsafe {
         const handle = gesNew(videoCaps.Pointer(), soundCaps.Pointer())
-        if isNull(handle) return exportFailed(i18n.Tr("Couldn't prepare the export."))
+        if isNull(handle) return exportFailed(i18n.TrIn("singularity-videos", "Couldn't prepare the export."))
         return renderTimeline(gesEditor { handle = handle }, plan, progress)
     }
 }

@@ -20,10 +20,10 @@ struct probedFile {
 
 fn readFile(uri String) Result<probedFile, String> {
     const info = media.DiscoverMedia(uri, 20 * SecondNs()) else problem { return .Err(problem) }
-    if !info.Ok() return .Err(i18n.Tr("Couldn't read the file."))
+    if !info.Ok() return .Err(i18n.TrIn("singularity-videos", "Couldn't read the file."))
     const videos = info.VideoCount()
     const audios = info.AudioCount()
-    if videos == 0 && audios == 0 return .Err(i18n.Tr("The file has no audio or video."))
+    if videos == 0 && audios == 0 return .Err(i18n.TrIn("singularity-videos", "The file has no audio or video."))
     var found = probedFile {
         duration = info.Duration()
         hasVideo = false
@@ -51,7 +51,7 @@ fn readFile(uri String) Result<probedFile, String> {
             found.rateDen = video.RateDen
         }
     }
-    if found.duration <= 0 return .Err(i18n.Tr("Unknown file length."))
+    if found.duration <= 0 return .Err(i18n.TrIn("singularity-videos", "Unknown file length."))
     .Ok(found)
 }
 

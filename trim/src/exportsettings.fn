@@ -30,13 +30,13 @@ methods ExportFormat {
     }
 
     fn Label(self) String {
-        if self.IsWebm() return i18n.Tr("WebM")
-        i18n.Tr("MP4")
+        if self.IsWebm() return i18n.TrIn("singularity-videos", "WebM")
+        i18n.TrIn("singularity-videos", "MP4")
     }
 
     fn Codecs(self) String {
-        if self.IsWebm() return i18n.Tr("VP9 video and Opus audio")
-        i18n.Tr("H.264 video and AAC audio")
+        if self.IsWebm() return i18n.TrIn("singularity-videos", "VP9 video and Opus audio")
+        i18n.TrIn("singularity-videos", "H.264 video and AAC audio")
     }
 
     fn MimeType(self) String {
@@ -83,17 +83,17 @@ struct ExportPreset {
 
     fn Label(self) String {
         match self.Quality {
-            High: i18n.Tr("High")
-            Small: i18n.Tr("Small")
-            Medium: i18n.Tr("Medium")
+            High: i18n.TrIn("singularity-videos", "High")
+            Small: i18n.TrIn("singularity-videos", "Small")
+            Medium: i18n.TrIn("singularity-videos", "Medium")
         }
     }
 
     fn Summary(self) String {
         match self.Quality {
-            High: i18n.Tr("Up to 1080p for large screens")
-            Small: i18n.Tr("Up to 480p, quick to share")
-            Medium: i18n.Tr("Up to 720p for the web")
+            High: i18n.TrIn("singularity-videos", "Up to 1080p for large screens")
+            Small: i18n.TrIn("singularity-videos", "Up to 480p, quick to share")
+            Medium: i18n.TrIn("singularity-videos", "Up to 720p for the web")
         }
     }
 
