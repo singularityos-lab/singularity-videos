@@ -1,5 +1,6 @@
 package trim
 
+import foundation.worker
 import sinty
 import sinty.cells
 import sinty.collections as col
@@ -225,7 +226,7 @@ fn waitReady(bus media.Bus, progress ExportProgress) Result<bool, String> {
 }
 
 /// Moves the pictures of a part into the encoder.
-task pumpVideo($sink media.Element, $source media.Element, $progress ExportProgress, offset i64, length i64, frame i64, total i64) pumpedVideo {
+fn pumpVideo(sink media.Element, source media.Element, progress ExportProgress, offset i64, length i64, frame i64, total i64) pumpedVideo {
     var end = offset
     var last Option<media.Sample> = .None
     while !progress.Cancelled() {
@@ -250,7 +251,7 @@ task pumpVideo($sink media.Element, $source media.Element, $progress ExportProgr
 }
 
 /// Moves the sound of a part into the encoder, cut to the part; returns where it ended.
-task pumpSound($sink media.Element, $source media.Element, $progress ExportProgress, offset i64, length i64) i64 {
+fn pumpSound(sink media.Element, source media.Element, progress ExportProgress, offset i64, length i64) i64 {
     var end = offset
     while !progress.Cancelled() {
         const sample = sink.Pull(shortWait()) else {
@@ -272,6 +273,30 @@ task pumpSound($sink media.Element, $source media.Element, $progress ExportProgr
         if !source.PushSamplePart(sample, clock(head * soundFrameBytes()), clock(keep * soundFrameBytes()), clock(offset + at), clock(lasting)) { break }
     }
     end
+}
+
+task moveVideo($sink media.Element, $source media.Element, $progress ExportProgress, offset i64, length i64, frame i64, total i64, $sender Sender<pumpedVideo>) void {
+    const sent = sender.send(pumpVideo(sink, source, progress, offset, length, frame, total))
+    discard sent
+}
+
+task moveSound($sink media.Element, $source media.Element, $progress ExportProgress, offset i64, length i64, $sender Sender<i64>) void {
+    const sent = sender.send(pumpSound(sink, source, progress, offset, length))
+    discard sent
+}
+
+/// Starts moving the pictures on a thread of the team, since the caller keeps its own busy watching the part.
+fn startVideo(team worker.Pool, plan ExportPlan, piece plannedPart, part partGraph, encoder encoderGraph, progress ExportProgress) Receiver<pumpedVideo> {
+    const Channel { sender receiver } = channel<pumpedVideo>(1)
+    team.Start(spawn moveVideo(part.video.Share(), encoder.video.Share(), progress.Clone(), piece.offset, piece.length(), frameLength(plan), plan.Total, $sender))
+    receiver
+}
+
+/// The same for the sound.
+fn startSound(team worker.Pool, piece plannedPart, part partGraph, encoder encoderGraph, progress ExportProgress) Receiver<i64> {
+    const Channel { sender receiver } = channel<i64>(1)
+    team.Start(spawn moveSound(part.sound.Share(), encoder.sound.Share(), progress.Clone(), piece.offset, piece.length(), $sender))
+    receiver
 }
 
 /// Fills the end of a part that a stream did not reach: the last picture again, and silence.
@@ -329,16 +354,20 @@ fn runPart(plan ExportPlan, piece plannedPart, encoder encoderGraph, progress Ex
         return .Ok
     }
     discard part.graph.SetState(.Playing)
-    const videoTask = spawn pumpVideo(part.video.Share(), encoder.video.Share(), progress.Clone(), piece.offset, piece.length(), frameLength(plan), plan.Total)
-    const soundTask = spawn pumpSound(part.sound.Share(), encoder.sound.Share(), progress.Clone(), piece.offset, piece.length())
+    const team = worker.NewPool(2)
+    const movingVideo = startVideo(team, plan, piece, part, encoder, progress)
+    const movingSound = startSound(team, piece, part, encoder, progress)
     const failed = watchPart(part, encoder, progress)
     const broken = failed.IsSome()
     if broken || progress.Cancelled() {
         discard part.graph.SetState(.Null)
         encoder.stop()
     }
-    const video = $videoTask.wait()
-    const soundEnd = $soundTask.wait()
+    const takingVideo = spawn takeMade<pumpedVideo>($movingVideo)
+    const video = $takingVideo.wait() else { pumpedVideo { end = piece.offset last = .None } }
+    const takingSound = spawn takeMade<i64>($movingSound)
+    const soundEnd = $takingSound.wait() else { piece.offset }
+    $team.Shutdown()
     discard part.graph.SetState(.Null)
     match failed {
         Some(problem): { return .Err(text.Copy(problem)) }

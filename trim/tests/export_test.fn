@@ -158,14 +158,10 @@ test "a cancelled export leaves no file" {
     edits.Add(probed(collections.TextAt(films, 1)))
     const path = gio.BuildFilename(workFolder(), "cancel.mp4")
     const progress = NewExportProgress()
-    const running = spawn runCancelled(NewExportPlan(edits, .Mp4, NewExportPreset(.High), path, ChooseExportBackend("")), progress.Clone())
+    const running = StartExport(NewExportPlan(edits, .Mp4, NewExportPreset(.High), path, ChooseExportBackend("")), progress.Clone(), NewExportProgress())
     while progress.Fraction() <= 0.0 { pauseShortly() }
     progress.Cancel()
-    const result = $running.wait()
+    const result = $running.Wait()
     expect(!result.Complete)
     expect(!gio.FileTest(path, gio.FileTestExists()))
-}
-
-task runCancelled($plan ExportPlan, $progress ExportProgress) ExportResult {
-    RunExport(plan, progress)
 }

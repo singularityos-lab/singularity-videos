@@ -98,12 +98,6 @@ fn applyFrame(edits trim.EditList, options exportOptions) void {
     if sides.Len() == 4 { edits.SetCrop(trim.NewCropBox(realAt(sides, 0), realAt(sides, 1), realAt(sides, 2), realAt(sides, 3))) }
 }
 
-task export($plan trim.ExportPlan, $progress trim.ExportProgress, $finished trim.ExportProgress) trim.ExportResult {
-    const result = trim.RunExport(plan, progress)
-    finished.Cancel()
-    result
-}
-
 fn run(options exportOptions) i32 {
     const chosenFormat = trim.ParseExportFormat(options.format)
     const chosenQuality = trim.ParseExportQuality(options.quality)
@@ -140,7 +134,7 @@ fn run(options exportOptions) i32 {
     print("backend=" + backend.Id() + " segments=" + format.I32(edits.Segments().Len()) + " expected_duration_ms=" + format.I64(edits.OutputDuration() / 1000000) + " width=" + format.I32(size.Width) + " height=" + format.I32(size.Height))
     const progress = trim.NewExportProgress()
     const finished = trim.NewExportProgress()
-    const running = spawn export(trim.NewExportPlan(edits, kind, preset, options.output, backend), progress.Clone(), finished.Clone())
+    const running = trim.StartExport(trim.NewExportPlan(edits, kind, preset, options.output, backend), progress.Clone(), finished.Clone())
     const limit = gio.GetenvValue("VIDEOS_EXPORT_CANCEL_AFTER_MS") else { "" }
     const patience = num.ParseReal(limit) else { -1.0 }
     var waited = 0.0
@@ -158,7 +152,7 @@ fn run(options exportOptions) i32 {
             progress.Cancel()
         }
     }
-    const result = $running.wait()
+    const result = $running.Wait()
     if result.Complete {
         print("progress=1.00")
         print("done=" + options.output)

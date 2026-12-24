@@ -1,5 +1,6 @@
 package trim
 
+import foundation.worker
 import sinty
 import sinty.cells
 import sit
@@ -38,6 +39,45 @@ fn RunExport(plan ExportPlan, progress ExportProgress) ExportResult {
     const result = if plan.useGes { runGesExport(plan, progress) } else { runPipelineExport(plan, progress) }
     if !result.Complete && text.ByteLen(plan.path) > 0 { discard gio.Unlink(plan.path) }
     result
+}
+
+/// What a thread sent before it ended, or nothing.
+task takeMade<T transferable>($receiver Receiver<T>) Option<T> {
+    const made = receiver.receive() else error {
+        discard error
+        return .None
+    }
+    .Some($made)
+}
+
+/// An export under way on a thread of its own, for callers without an interface loop.
+struct ExportRun {
+    team own worker.Pool
+    receiver Receiver<ExportResult>
+
+    /// Waits for the end of the export.
+    fn Wait($self) ExportResult {
+        const ExportRun { team receiver } = self
+        const taking = spawn takeMade<ExportResult>($receiver)
+        const result = $taking.wait() else { exportFailed("") }
+        $team.Shutdown()
+        result
+    }
+}
+
+task exportAside($plan ExportPlan, $progress ExportProgress, $finished ExportProgress, $sender Sender<ExportResult>) void {
+    const result = RunExport(plan, progress)
+    finished.Cancel()
+    const sent = sender.send($result)
+    discard sent
+}
+
+/// Starts an export on a thread of its own; finished counts as cancelled once it ended.
+fn StartExport($plan ExportPlan, $progress ExportProgress, $finished ExportProgress) own ExportRun {
+    const Channel { sender receiver } = channel<ExportResult>(1)
+    const team = worker.NewPool(1)
+    team.Start(spawn exportAside($plan, $progress, $finished, $sender))
+    own ExportRun { team = $team receiver = $receiver }
 }
 
 struct exportState {
