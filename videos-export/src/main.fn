@@ -172,7 +172,7 @@ fn main(args [String]) i32 {
     var words = texts.NewList()
     for word in args { words.Append(text.Copy(word)) }
     var options = exportOptions { output = "" format = "mp4" quality = "medium" backend = "" rotation = 0 crop = "" aspect = "" clips = texts.NewList() }
-    var at = 1
+    var at = 0
     while at < words.Len() {
         const word = words.At(at)
         at += 1
