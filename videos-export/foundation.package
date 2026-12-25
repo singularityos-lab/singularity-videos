@@ -5,8 +5,8 @@ language 1
 fcs strict
 target linux
 source src
-dependency sinty.i18n 0.1.6 path ../../libsinty-own/repo/i18n
-dependency sinty.numeric 0.1.4 path ../../libsinty-own/repo/numeric
-dependency sit.gio 1.0.0 path ../../libsinty-own/sit/foundation/gio
+dependency sinty.i18n ^0.1.7 registry foundation
+dependency sinty.numeric ^0.1.5 registry foundation
+dependency sit.gio ^1.0.0 registry foundation
 dependency texts ^0.1.15 registry foundation
 dependency trim 0.1.0 path ../trim

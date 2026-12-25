@@ -119,6 +119,7 @@ if get_option('legacy_vala')
   )
 elif foundation_binary == ''
   foundationc = find_program('foundationc')
+  run_command('foundation', 'package', 'prepare', meson.current_source_dir() / 'singularity-videos', check: true)
   custom_target('singularity-videos',
     output: 'singularity-videos',
     command: [foundationc, 'build', meson.current_source_dir() / 'singularity-videos',
@@ -151,6 +152,7 @@ endif
 foundation_videos_recent = get_option('foundation_videos_recent')
 
 if not get_option('legacy_vala') and foundation_videos_recent == ''
+  run_command('foundation', 'package', 'prepare', meson.current_source_dir() / 'videos-recent', check: true)
   videos_recent_bundle = custom_target('videos_recent-bundle',
     output: 'videos_recent-bundle',
     command: [find_program('foundationc'), 'build-library', meson.current_source_dir() / 'videos-recent',
