@@ -509,7 +509,7 @@ fn videosSettings() Option<gio.Settings> {
 }
 
 fn NewVideoLibrary(window sinty.AppWindow) VideoLibrary {
-    const host = sources.NewAppMediaHost(videosAppId(), sources.KindVideo(), "Singularity-Videos/0.1")
+    const host = sources.NewAppMediaHost(videosAppId(), sources.KindVideo(), "Sinty-Videos/0.1")
     host.AttachWindow(window.Window)
     const plugins = sinty.NewAppPluginHost(videosAppId(), "videos", sinty.PluginSettings())
     const loaded = plugins.Clone()

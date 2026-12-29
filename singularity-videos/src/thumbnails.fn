@@ -182,7 +182,7 @@ fn pictureOf(body Option<own bytes.Bytes>) Option<sit.Texture> {
 fn fetchPicture(url String, path String) Option<own bytes.Bytes> {
     const created = sinty.NewHttpRequest("GET", url, bytes.FromText(""), 20, 16777216) else { return .None }
     var request = created
-    request.SetHeader("User-Agent", "Singularity-Videos/0.1") else { return .None }
+    request.SetHeader("User-Agent", "Sinty-Videos/0.1") else { return .None }
     const response = sinty.HttpExchange($request) else { return .None }
     if response.Status != 200 return .None
     const size = response.Body.Len() else { return .None }
