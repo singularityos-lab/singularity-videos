@@ -1,6 +1,10 @@
 [Desktop Entry]
 Name=Videos
+Name[es]=Vídeos
+Name[it]=Video
 Comment=Play movies and videos
+Comment[es]=Reproduce películas y vídeos
+Comment[it]=Riproduci film e video
 Exec=singularity-videos %U
 Icon=dev.sinty.videos
 Terminal=false
@@ -13,8 +17,12 @@ Actions=resume-last;open-video;
 
 [Desktop Action resume-last]
 Name=Resume Last Video
+Name[es]=Reanudar el último vídeo
+Name[it]=Riprendi l'ultimo video
 Exec=singularity-videos --resume-last
 
 [Desktop Action open-video]
 Name=Open Video
+Name[es]=Abrir vídeo
+Name[it]=Apri video
 Exec=singularity-videos --open-video

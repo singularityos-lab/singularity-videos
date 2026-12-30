@@ -1,0 +1,670 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: singularity-videos\n"
+"Language: es\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#, c-format
+msgid "%d h %d min left"
+msgstr "quedan %d h %d min"
+
+#, c-format
+msgid "%d item"
+msgid_plural "%d items"
+msgstr[0] "%d elemento"
+msgstr[1] "%d elementos"
+
+#, c-format
+msgid "%d minute left"
+msgid_plural "%d minutes left"
+msgstr[0] "queda %d minuto"
+msgstr[1] "quedan %d minutos"
+
+#, c-format
+msgid "%d video"
+msgid_plural "%d videos"
+msgstr[0] "%d vídeo"
+msgstr[1] "%d vídeos"
+
+#, c-format
+msgid "%d × %d, about %s"
+msgstr "%d × %d, unos %s"
+
+#, c-format
+msgid "%s (Edited)"
+msgstr "%s (editado)"
+
+#, c-format
+msgid "%s encoders not installed."
+msgstr "Codificadores %s no instalados."
+
+#, c-format
+msgid "%s, %d × %d, %s"
+msgstr "%s, %d × %d, %s"
+
+#, c-format
+msgid "%s, at %s"
+msgstr "%s, en %s"
+
+msgid "A required GStreamer element is missing."
+msgstr "Falta un elemento de GStreamer necesario."
+
+msgid "Add"
+msgstr "Añadir"
+
+msgid "Add Clips"
+msgstr "Añadir clips"
+
+msgid "Add Moment to a Note…"
+msgstr "Añadir momento a una nota…"
+
+msgid "Add a Video Service"
+msgstr "Añadir un servicio de vídeo"
+
+msgid "Add an account and switch on Videos"
+msgstr "Añade una cuenta y activa Vídeos"
+
+msgid "Add videos to the folder in Files"
+msgstr "Añade vídeos a la carpeta en Archivos"
+
+msgid "Address"
+msgstr "Dirección"
+
+msgid "Audio"
+msgstr "Audio"
+
+msgid "Back (Alt+Left)"
+msgstr "Atrás (Alt+Izquierda)"
+
+msgid "Back 10 Seconds"
+msgstr "Retroceder 10 segundos"
+
+msgid "Back to Library"
+msgstr "Volver a la biblioteca"
+
+msgid "Browse Your Videos"
+msgstr "Explorar tus vídeos"
+
+msgid "Can't Play This Video"
+msgstr "No se puede reproducir este vídeo"
+
+msgid "Can't Play This Video Here"
+msgstr "No se puede reproducir este vídeo aquí"
+
+#, c-format
+msgid "Can't open %s: %s"
+msgstr "No se puede abrir %s: %s"
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Change the settings of Videos"
+msgstr "Cambiar los ajustes de Vídeos"
+
+msgid "Change…"
+msgstr "Cambiar…"
+
+msgid "Choose a Video to Trim"
+msgstr "Elegir un vídeo para recortar"
+
+msgid "Choose a video to play"
+msgstr "Elegir un vídeo para reproducir"
+
+#, c-format
+msgid "Clip %d of %d: %s"
+msgstr "Clip %d de %d: %s"
+
+msgid "Clip End (End)"
+msgstr "Fin del clip (Fin)"
+
+msgid "Clip Start (Home)"
+msgstr "Inicio del clip (Inicio)"
+
+msgid "Clip took too long to open."
+msgstr "El clip tardó demasiado en abrirse."
+
+msgid "Close Trim"
+msgstr "Cerrar el recorte"
+
+msgid "Close Window"
+msgstr "Cerrar ventana"
+
+msgid "Connect YouTube, Jellyfin or Nextcloud in Online Accounts"
+msgstr "Conecta YouTube, Jellyfin o Nextcloud en Cuentas en línea"
+
+msgid "Continue Watching"
+msgstr "Seguir viendo"
+
+msgid "Could Not Load"
+msgstr "No se pudo cargar"
+
+msgid "Couldn't add a clip to the timeline."
+msgstr "No se pudo añadir un clip a la línea de tiempo."
+
+msgid "Couldn't build the export pipeline."
+msgstr "No se pudo construir la cadena de exportación."
+
+msgid "Couldn't open the clip."
+msgstr "No se pudo abrir el clip."
+
+msgid "Couldn't position the clip."
+msgstr "No se pudo posicionar el clip."
+
+msgid "Couldn't prepare the export."
+msgstr "No se pudo preparar la exportación."
+
+msgid "Couldn't read the file."
+msgstr "No se pudo leer el archivo."
+
+msgid "Crop (C)"
+msgstr "Encuadrar (C)"
+
+msgid "Crop Ratio"
+msgstr "Proporción del encuadre"
+
+msgid "Cut Selection (Delete)"
+msgstr "Cortar la selección (Supr)"
+
+msgid "Cut, crop and join clips, then export them for the web"
+msgstr "Corta, encuadra y une clips, y luego expórtalos para la web"
+
+msgid "Cuts, crop and clip changes are not exported."
+msgstr "Los cortes, el encuadre y los cambios de los clips no se han exportado."
+
+msgid "Discard"
+msgstr "Descartar"
+
+msgid "Discard Trim Edits?"
+msgstr "¿Descartar los cambios del recorte?"
+
+msgid "Done"
+msgstr "Listo"
+
+msgid "Edit"
+msgstr "Editar"
+
+msgid "Encoder failed to start."
+msgstr "El codificador no pudo iniciarse."
+
+msgid "End Here (])"
+msgstr "Terminar aquí (])"
+
+msgid "Export"
+msgstr "Exportar"
+
+msgid "Export Complete"
+msgstr "Exportación completada"
+
+msgid "Export Video"
+msgstr "Exportar vídeo"
+
+msgid "Export failed to start."
+msgstr "No se pudo iniciar la exportación."
+
+msgid "Exporting"
+msgstr "Exportando"
+
+#, c-format
+msgid "Exporting %s"
+msgstr "Exportando %s"
+
+msgid "Export…"
+msgstr "Exportar…"
+
+msgid "File"
+msgstr "Archivo"
+
+msgid "Format"
+msgstr "Formato"
+
+msgid "Forward 10 Seconds"
+msgstr "Avanzar 10 segundos"
+
+#, c-format
+msgid "Frame %lld"
+msgstr "Fotograma %lld"
+
+msgid "Free"
+msgstr "Libre"
+
+msgid "Fullscreen"
+msgstr "Pantalla completa"
+
+msgid "Getting the Video…"
+msgstr "Obteniendo el vídeo…"
+
+msgid "H.264 video and AAC audio"
+msgstr "Vídeo H.264 y audio AAC"
+
+msgid "High"
+msgstr "Alta"
+
+msgid "Home"
+msgstr "Inicio"
+
+msgid "Invite More People…"
+msgstr "Invitar a más personas…"
+
+msgid "Leave Fullscreen"
+msgstr "Salir de pantalla completa"
+
+msgid "Library"
+msgstr "Biblioteca"
+
+msgid "Live"
+msgstr "En directo"
+
+msgid "MP4"
+msgstr "MP4"
+
+msgid "Mark In (I)"
+msgstr "Marcar entrada (I)"
+
+msgid "Mark Out (O)"
+msgstr "Marcar salida (O)"
+
+msgid "Media Files"
+msgstr "Archivos multimedia"
+
+msgid "Medium"
+msgstr "Medio"
+
+msgid "Missing video sink. Install gstreamer1.0-gtk4 and restart."
+msgstr "Falta la salida de vídeo. Instala gstreamer1.0-gtk4 y reinicia."
+
+msgid "Moment"
+msgstr "Momento"
+
+msgid "Move Clip Earlier"
+msgstr "Mover el clip antes"
+
+msgid "Move Clip Later"
+msgstr "Mover el clip después"
+
+msgid "Mute"
+msgstr "Silenciar"
+
+msgid "Next Frame (Right)"
+msgstr "Fotograma siguiente (Derecha)"
+
+msgid "No Results"
+msgstr "Sin resultados"
+
+msgid "No videos in your Videos folder."
+msgstr "No hay vídeos en tu carpeta Vídeos."
+
+msgid "No videos watched yet."
+msgstr "Aún no has visto ningún vídeo."
+
+msgid "Normal"
+msgstr "Normal"
+
+msgid "Not a web address or file."
+msgstr "No es una dirección web ni un archivo."
+
+msgid "Nothing Here"
+msgstr "No hay nada aquí"
+
+msgid "Nothing left to export."
+msgstr "No queda nada que exportar."
+
+msgid "Off"
+msgstr "Desactivado"
+
+msgid "Online Accounts"
+msgstr "Cuentas en línea"
+
+msgid "Open"
+msgstr "Abrir"
+
+msgid "Open Address"
+msgstr "Abrir dirección"
+
+msgid "Open Address (Ctrl+L)"
+msgstr "Abrir dirección (Ctrl+L)"
+
+msgid "Open Address…"
+msgstr "Abrir dirección…"
+
+msgid "Open Another Video"
+msgstr "Abrir otro vídeo"
+
+msgid "Open Notes"
+msgstr "Abrir Notas"
+
+msgid "Open Online Accounts"
+msgstr "Abrir Cuentas en línea"
+
+msgid "Open Settings"
+msgstr "Abrir Ajustes"
+
+msgid "Open Video"
+msgstr "Abrir vídeo"
+
+msgid "Open Video (Ctrl+O)"
+msgstr "Abrir vídeo (Ctrl+O)"
+
+msgid "Open Videos Folder"
+msgstr "Abrir la carpeta Vídeos"
+
+msgid "Open Video…"
+msgstr "Abrir vídeo…"
+
+msgid "Open a video or audio file from your device"
+msgstr "Abre un archivo de vídeo o audio de tu dispositivo"
+
+msgid "Open in Browser"
+msgstr "Abrir en el navegador"
+
+msgid "Open the files in the trim editor"
+msgstr "Abrir los archivos en el editor de recorte"
+
+msgid "Original"
+msgstr "Original"
+
+msgid "Paste a link to a YouTube or PeerTube video, or to a video file."
+msgstr "Pega un enlace a un vídeo de YouTube o PeerTube, o a un archivo de vídeo."
+
+msgid "Pause"
+msgstr "Pausar"
+
+msgid "Pause (Space)"
+msgstr "Pausa (Espacio)"
+
+msgid "People Watching"
+msgstr "Personas viendo"
+
+msgid "Play"
+msgstr "Reproducir"
+
+msgid "Play (Space)"
+msgstr "Reproducir (Espacio)"
+
+msgid "Play a YouTube or PeerTube link, or a video on the web"
+msgstr "Reproduce un enlace de YouTube o PeerTube, o un vídeo de la web"
+
+msgid "Play a video from anywhere on your device"
+msgstr "Reproduce un vídeo de cualquier lugar del dispositivo"
+
+msgid "Play a video from your device"
+msgstr "Reproduce un vídeo de tu dispositivo"
+
+msgid "Play or Pause"
+msgstr "Reproducir o pausar"
+
+msgid "Playback"
+msgstr "Reproducción"
+
+msgid "Playback Speed"
+msgstr "Velocidad de reproducción"
+
+msgid "Portrait 4:5"
+msgstr "Retrato 4:5"
+
+msgid "Position"
+msgstr "Posición"
+
+msgid "Previous Frame (Left)"
+msgstr "Fotograma anterior (Izquierda)"
+
+msgid "Quality"
+msgstr "Calidad"
+
+msgid "Quit"
+msgstr "Salir"
+
+msgid "Recent"
+msgstr "Recientes"
+
+msgid "Recent Videos"
+msgstr "Vídeos recientes"
+
+msgid "Recently Watched"
+msgstr "Vistos recientemente"
+
+msgid "Remove Clip"
+msgstr "Quitar clip"
+
+msgid "Reset Crop"
+msgstr "Restablecer encuadre"
+
+msgid "Restore Removed Part"
+msgstr "Restaurar la parte quitada"
+
+#, c-format
+msgid "Result %s"
+msgstr "Resultado %s"
+
+#, c-format
+msgid "Results for “%s”"
+msgstr "Resultados de «%s»"
+
+msgid "Resume"
+msgstr "Reanudar"
+
+msgid "Resume the last video"
+msgstr "Reanudar el último vídeo"
+
+msgid "Rotate Left"
+msgstr "Girar a la izquierda"
+
+msgid "Rotate Right"
+msgstr "Girar a la derecha"
+
+msgid "Save"
+msgstr "Guardar"
+
+msgid "Save To"
+msgstr "Guardar en"
+
+msgid "Save Video"
+msgstr "Guardar vídeo"
+
+#, c-format
+msgid "Saved %s"
+msgstr "%s guardado"
+
+#, c-format
+msgid "Saved as %s in %s"
+msgstr "Guardado como %s en %s"
+
+msgid "Search"
+msgstr "Buscar"
+
+msgid "See the videos in your Videos folder"
+msgstr "Mira los vídeos de tu carpeta Vídeos"
+
+msgid "Settings"
+msgstr "Ajustes"
+
+#, c-format
+msgid "Settings unavailable: %s"
+msgstr "Ajustes no disponibles: %s"
+
+msgid "Setup Needed"
+msgstr "Hay que configurarla"
+
+msgid "Share"
+msgstr "Compartir"
+
+msgid "Share…"
+msgstr "Compartir…"
+
+msgid "Show Remaining Time"
+msgstr "Mostrar el tiempo restante"
+
+msgid "Show Total Time"
+msgstr "Mostrar la duración total"
+
+msgid "Show in Folder"
+msgstr "Mostrar en la carpeta"
+
+msgid "Sidebar (F9)"
+msgstr "Barra lateral (F9)"
+
+msgid "Sign-In Needed"
+msgstr "Hay que iniciar sesión"
+
+msgid "Skip Back 10 Seconds"
+msgstr "Retroceder 10 segundos"
+
+msgid "Skip Forward 10 Seconds"
+msgstr "Avanzar 10 segundos"
+
+msgid "Small"
+msgstr "Pequeño"
+
+msgid "Sources"
+msgstr "Fuentes"
+
+msgid "Square 1:1"
+msgstr "Cuadrado 1:1"
+
+msgid "Standard 4:3"
+msgstr "Estándar 4:3"
+
+msgid "Start Here ([)"
+msgstr "Empezar aquí ([)"
+
+msgid "Stop"
+msgstr "Detener"
+
+msgid "Stop Watching Together"
+msgstr "Dejar de ver juntos"
+
+msgid "Subtitles"
+msgstr "Subtítulos"
+
+msgid "Subtitles and Audio"
+msgstr "Subtítulos y audio"
+
+#, c-format
+msgid "The export failed: %s"
+msgstr "Error al exportar: %s"
+
+msgid "The file has no audio or video."
+msgstr "El archivo no tiene audio ni vídeo."
+
+msgid "The service player failed to start."
+msgstr "El reproductor del servicio no pudo iniciarse."
+
+msgid "This source cannot search"
+msgstr "Esta fuente no permite buscar"
+
+msgid "This source has no browsable library"
+msgstr "Esta fuente no tiene una biblioteca para explorar"
+
+msgid "This source has no playable videos."
+msgstr "Esta fuente no tiene vídeos reproducibles."
+
+msgid "Timeline"
+msgstr "Cronología"
+
+msgid "Too Many Requests"
+msgstr "Demasiadas solicitudes"
+
+#, c-format
+msgid "Track %d"
+msgstr "Pista %d"
+
+msgid "Trim"
+msgstr "Recortar"
+
+msgid "Trim Video…"
+msgstr "Recortar vídeo…"
+
+msgid "Trim a Video"
+msgstr "Recortar un vídeo"
+
+msgid "Try Again"
+msgstr "Reintentar"
+
+msgid "Try other words."
+msgstr "Prueba con otras palabras."
+
+#, c-format
+msgid "Unavailable: %s encoders not installed"
+msgstr "No disponible: codificadores %s no instalados"
+
+msgid "Unknown file length."
+msgstr "Duración del archivo desconocida."
+
+msgid "Unknown item"
+msgstr "Elemento desconocido"
+
+msgid "Up to 1080p for large screens"
+msgstr "Hasta 1080p para pantallas grandes"
+
+msgid "Up to 480p, quick to share"
+msgstr "Hasta 480p, rápido de compartir"
+
+msgid "Up to 720p for the web"
+msgstr "Hasta 720p para la web"
+
+msgid "VP9 video and Opus audio"
+msgstr "Vídeo VP9 y audio Opus"
+
+msgid "Vertical 9:16"
+msgstr "Vertical 9:16"
+
+msgid "Video source unavailable."
+msgstr "Fuente de vídeo no disponible."
+
+msgid "Videos"
+msgstr "Vídeos"
+
+msgid "Videos cannot play this address"
+msgstr "Vídeos no puede reproducir esta dirección"
+
+msgid "View"
+msgstr "Ver"
+
+msgid "Volume"
+msgstr "Volumen"
+
+msgid "Volume (Muted)"
+msgstr "Volumen (silenciado)"
+
+msgid "Volume Down"
+msgstr "Bajar volumen"
+
+msgid "Volume Up"
+msgstr "Subir volumen"
+
+msgid "Waiting for People"
+msgstr "Esperando a otras personas"
+
+msgid "Watch Together to View…"
+msgstr "Ver juntos, solo ver…"
+
+msgid "Watch Together…"
+msgstr "Ver juntos…"
+
+msgid "Watch movies, shows, and clips"
+msgstr "Mira películas, series y clips"
+
+msgid "Watching Together"
+msgstr "Viendo juntos"
+
+msgid "WebM"
+msgstr "WebM"
+
+msgid "Widescreen 16:9"
+msgstr "Panorámico 16:9"
+
+#, c-format
+msgid "With %s"
+msgstr "Con %s"
+
+#, c-format
+msgid "With %s and %d More"
+msgstr "Con %s y %d más"
+
+msgid "Your Videos"
+msgstr "Tus vídeos"
+
+msgid "Your Videos folder is empty."
+msgstr "Tu carpeta Vídeos está vacía."
