@@ -244,7 +244,7 @@ fn newPlayerParts(player GstPlayer, seek SeekBar) playerParts {
     const again = newErrorButton()
     failed.SetChild(.Some(again.AsWidget()))
     const missing = !player.Paintable().IsSome()
-    const subtitle = if missing { Tr("Missing video sink. Install gstreamer1.0-gtk4 and restart.") } else { Tr("Watch movies, shows, and clips") }
+    const subtitle = if missing { Tr("Videos needs the GStreamer base plugins. Install them and open it again.") } else { Tr("Watch movies, shows, and clips") }
     playerParts {
         Stack = stack Hinge = hinge Overlay = overlay Picture = picture OverlayBox = front Controls = clamp
         Elapsed = row.elapsed Remaining = row.remaining Volume = row.volume VolumeScale = volume.scale VolumeValue = volume.value

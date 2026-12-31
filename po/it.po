@@ -272,8 +272,8 @@ msgstr "File multimediali"
 msgid "Medium"
 msgstr "Medio"
 
-msgid "Missing video sink. Install gstreamer1.0-gtk4 and restart."
-msgstr "Manca l'uscita video. Installa gstreamer1.0-gtk4 e riavvia."
+msgid "Videos needs the GStreamer base plugins. Install them and open it again."
+msgstr "Video ha bisogno dei plugin di base di GStreamer. Installali e riapri l'app."
 
 msgid "Moment"
 msgstr "Momento"
